@@ -8,3 +8,22 @@ Paste in
 ```
 ip a
 ```
+
+## qemu
+https://wiki.qemu.org/Hosts/Linux use kvm. debug mode
+
+run
+```
+& "C:/Program Files/qemu/qemu-system-x86_64.exe" `
+  -accel whpx `
+  -machine "q35,kernel-irqchip=off" `
+  -cpu qemu64,-svm -m 4G -smp 4 `
+  -drive file=..\qemu-nvme-driver\nvme-driver.qcow2,format=qcow2,if=virtio `
+  -netdev user,id=mgmt,hostfwd=tcp::2222-:22 `
+  -device virtio-net-pci,netdev=mgmt `
+  -device "intel-iommu" `
+  -drive id=nvm-1,file=..\qemu-nvme-driver\nvm-1.img,format=raw,if=none `
+  -device "nvme,id=nvme-ctrl-0,serial=deadbeef" `
+  -device nvme-ns,id=ns-1,bus=nvme-ctrl-0,drive=nvm-1
+  <!-- -display vnc=127.0.0.1:1 -->
+```
