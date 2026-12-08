@@ -1,7 +1,13 @@
 #pragma once
 
+#include "NvmeCtrl.h"
+
 #include <vfn/nvme.h>
 
+#include <concepts>
+#include <cstring>
+#include <span>
+#include <string>
 #include <utility>
 
 namespace nvme_driver
@@ -9,7 +15,7 @@ namespace nvme_driver
 
 class NvmeDriver {
 public:
-    NvmeDriver();
+    explicit NvmeDriver(const std::string& bdf = "0000:01:00.0"); // bus, device, function
 
     int submitCmd(int qid, bool op_write);
 
@@ -20,11 +26,19 @@ public:
     };
 
 private:
-    static int nvme_init_no_shadow_db(struct nvme_ctrl *ctrl, const char *bdf, const struct nvme_ctrl_opts *opts);
+    template <std::integral T>
+    T read_field(std::span<const std::byte> data, size_t offset) noexcept;
 
-    nvme_ctrl ctrl_;
+    NvmeCtrl ctrl_;
     int curr_qid_;
     uint8_t doorbell_stride_;
 };
+
+template <std::integral T>
+T NvmeDriver::read_field(std::span<const std::byte> data, size_t offset) noexcept {
+	T val;
+	std::memcpy(&val, data.subspan(offset, sizeof(T)).data(), sizeof(T));
+	return val;
+}
 
 }
