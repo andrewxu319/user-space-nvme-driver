@@ -27,3 +27,17 @@ run
   -device nvme-ns,id=ns-1,bus=nvme-ctrl-0,drive=nvm-1
   <!-- -display vnc=127.0.0.1:1 -->
 ```
+
+## libvfn
+### building
+```
+cd lib/libvfn
+
+meson setup Debug --buildtype=debug --prefix=$HOME/user-space-nvme-driver/lib/libvfn/install/Debug
+ninja -C Debug
+meson install -C Debug
+
+meson setup Release --buildtype=release --prefix=$HOME/user-space-nvme-driver/lib/libvfn/install/Release
+ninja -C Release
+meson install -C Release
+```
