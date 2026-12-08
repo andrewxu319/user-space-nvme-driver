@@ -1,0 +1,3 @@
+[submodule "lib/libvfn"]
+	path = lib/libvfn
+	url = https://github.com/SamsungDS/libvfn
