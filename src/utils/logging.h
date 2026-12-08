@@ -1,0 +1,34 @@
+#pragma once
+
+#include <exception>
+#include <format>
+#include <source_location>
+
+namespace nvme_driver::logging
+{ 
+
+#ifdef NDEBUG
+    inline constexpr bool DebugBuild{ false };
+# else
+    inline constexpr bool DebugBuild{ true };
+#endif
+
+template <bool Debug = DebugBuild> requires (Debug)
+inline void check_status(int status, std::source_location src_loc = std::source_location::current()) {
+    if (status != 0) {
+        throw std::runtime_error(std::format(
+            "Error {} at {}:{}", status, src_loc.file_name(), src_loc.line()
+        ));
+    }
+}
+
+template <bool Debug = DebugBuild> requires (!Debug)
+inline void check_status(int status) {
+    if (status != 0) {
+        throw std::runtime_error(std::format(
+            "Error {}!", status
+        ));
+    }
+}
+
+}
