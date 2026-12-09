@@ -1,3 +1,5 @@
+// raii wrapper for nvme_ctrl to handle deallocation when constructor errors
+
 #pragma once
 
 #include <vfn/nvme.h>

@@ -1,4 +1,4 @@
-add_library(nvme_driver NvmeDriver.cpp NvmeCtrl.cpp)
+add_library(nvme_driver DmaBuf.cpp NvmeDriver.cpp NvmeCtrl.cpp)
 
 target_include_directories(nvme_driver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}) # make src/ a default include directory
 

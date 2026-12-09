@@ -15,7 +15,7 @@ namespace nvme_driver::logging
 
 template <bool Debug = DebugBuild> requires (Debug)
 inline void check_condition(bool condition, std::source_location src_loc = std::source_location::current()) {
-    if (status != 0) {
+    if (!condition) { // no branch hinting bc exceptions automatically make it unlikely
         throw std::runtime_error(std::format(
             "Error! Condition failed at {}:{}", src_loc.file_name(), src_loc.line()
         ));
@@ -24,7 +24,7 @@ inline void check_condition(bool condition, std::source_location src_loc = std::
 
 template <bool Debug = DebugBuild> requires (!Debug)
 inline void check_condition(bool condition) {
-    if (status != 0) {
+    if (!condition) {
         throw std::runtime_error(std::format(
             "Error: Condition failed!"
         ));
