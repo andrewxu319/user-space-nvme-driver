@@ -26,4 +26,8 @@ const nvme_ctrl *NvmeCtrl::get() const noexcept
     return &ctrl_;
 }
 
+void NvmeCtrl::sendAdminCommand(nvme_cmd& cmd) {
+    logging::check_status(nvme_sync(&ctrl_, ctrl_.adminq.sq, &cmd, NULL, 0, NULL));
+}
+
 }
