@@ -1,1 +1,1 @@
-target_sources(nvme_driver PRIVATE logging.cpp sys.cpp)
+target_sources(nvme_driver PRIVATE sys.cpp)

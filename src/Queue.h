@@ -2,6 +2,7 @@
 
 #include <NvmeCtrl.h>
 
+#include <DmaBuf.h>
 #include <utils/logging.h>
 
 #include <vfn/nvme/ctrl.h>
@@ -42,7 +43,7 @@ public:
     Queue& operator=(Queue&& other) noexcept = delete;
 
 private:
-    iommu_dmabuf buf_descr_; // descriptor of the dma buffer (one or more pages)
+    DmaBuf dma_buf_; // descriptor of the dma buffer (one or more pages)
     const NvmeCtrl& ctrl_;
     int qid_;
     [[no_unique_address]] std::conditional_t<std::same_as<EntryT, Sqe>, int, Empty> cqid_; // for sq only: qid of corresponding cq
@@ -56,7 +57,8 @@ private:
 template <QueueEntry EntryT>
 Queue<EntryT>::Queue(const NvmeCtrl& ctrl, int qid, size_t depth, uint8_t doorbell_stride, int cqid)
 requires std::same_as<EntryT, Sqe>
-    : ctrl_{ ctrl },
+    : DmaBuf{ ctrl.get(), depth * sizeof(EntryT) }, // allocate 1 or more pages of dma memory to store the queue's proper contents
+    ctrl_{ ctrl },
     qid_{ qid },
     cqid_{ cqid },
     depth_{ depth },
@@ -67,12 +69,9 @@ requires std::same_as<EntryT, Sqe>
     assert(depth <= ctrl->config.mqes + 1);
     assert(depth > 1);
 
-    // allocate 1 or more pages of dma memory to store the queue's proper contents
-    logging::check_status(iommu_get_dmabuf(__iommu_ctx(ctrl), &buf_descr_, depth * sizeof(EntryT), 0x0));
-
     union nvme_cmd cmd{ .create_sq{
         .opcode = NVME_ADMIN_CREATE_SQ,
-        .prp1 = buf_descr_.iova,
+        .prp1 = dma_buf_.get()->iova,
         .qid = qid,
         .qsize = depth - 1,
         .qflags = NVME_Q_PC,
@@ -85,7 +84,8 @@ requires std::same_as<EntryT, Sqe>
 template <QueueEntry EntryT>
 Queue<EntryT>::Queue(const NvmeCtrl& ctrl, int qid, size_t depth, uint8_t doorbell_stride, std::optional<uint16_t> interrupt_vector)
 requires std::same_as<EntryT, Cqe>
-    : ctrl_{ ctrl },
+    : DmaBuf{ ctrl.get(), depth * sizeof(EntryT) }, // allocate 1 or more pages of dma memory to store the queue's proper contents
+    ctrl_{ ctrl },
     qid_{ qid },
     depth_{ depth },
     doorbell_{ static_cast<std::byte*>(ctrl.get()->doorbells) + (2 * qid + 1) * (4 << doorbell_stride) },
@@ -96,12 +96,9 @@ requires std::same_as<EntryT, Cqe>
     assert(depth <= ctrl->config.mqes + 1);
     assert(depth > 1);
 
-    // allocate 1 or more pages of dma memory to store the queue's proper contents
-    logging::check_status(iommu_get_dmabuf(__iommu_ctx(ctrl), &buf_descr_, depth * sizeof(EntryT), 0x0));
-
     union nvme_cmd cmd{ .create_cq{
         .opcode = NVME_ADMIN_CREATE_CQ,
-        .prp1 = buf_descr_.iova,
+        .prp1 = dma_buf_.get()->iova,
         .qid = qid,
         .qsize = depth - 1,
         .qflags = NVME_Q_PC | (interrupt_vector ? NVME_CQ_IEN : 0x0),
@@ -112,7 +109,13 @@ requires std::same_as<EntryT, Cqe>
 
 template <QueueEntry EntryT>
 Queue<EntryT>::~Queue() {
-    ;
+    union nvme_cmd cmd{
+        .delete_q{
+            .opcode = std::same_as<EntryT, Sqe> ? NVME_ADMIN_DELETE_SQ : NVME_ADMIN_DELETE_CQ,
+            .qid = qid_
+        }
+    };
+    logging::check_status(__admin(&ctrl_, &cmd)); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
 }
 
 }

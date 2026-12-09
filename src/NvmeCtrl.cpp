@@ -16,7 +16,7 @@ NvmeCtrl::~NvmeCtrl()
     nvme_close(&ctrl_);
 }
 
-nvme_ctrl *NvmeCtrl::get() noexcept
+nvme_ctrl* NvmeCtrl::get() noexcept
 {
     return &ctrl_;
 }
@@ -25,4 +25,5 @@ const nvme_ctrl *NvmeCtrl::get() const noexcept
 {
     return &ctrl_;
 }
+
 }
