@@ -5,11 +5,13 @@
 #include "utils/sys.h"
 
 #include <algorithm>
+#include <numeric>
 #include <stdexcept>
 
 namespace nvme_driver
 {
 
+// parts of this is a c++ rewrite of nvme_init()
 NvmeDriver::NvmeDriver(const std::string& bdf)
     : ctrl_{ bdf },
     curr_qid_{ 0 }
@@ -38,8 +40,8 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 	struct nvme_cqe cqe;
 	logging::check_status(nvme_admin(ctrl_.get(), &cmd, NULL, 0, &cqe));
 
-	ctrl_.get()->config.nsqa = std::min(ctrl_.get()->opts.nsqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NSQR)));
-	ctrl_.get()->config.ncqa = std::min(ctrl_.get()->opts.ncqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NCQR)));
+	ctrl_.get()->config.nsqa = std::min(ctrl_.get()->opts.nsqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NSQR))); // num sq's allocated & requested
+	ctrl_.get()->config.ncqa = std::min(ctrl_.get()->opts.ncqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NCQR))); // num cq's allocated & requested
 
 	logging::check_status(iommu_get_dmabuf(context, &buffer, NVME_IDENTIFY_DATA_SIZE, IOMMU_MAP_EPHEMERAL));
 
@@ -49,9 +51,8 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 	};
 	logging::check_status(nvme_admin(ctrl_.get(), &cmd, buffer.vaddr, buffer.len, NULL));
 
-	const std::span<const std::byte> buffer_data{ static_cast<const std::byte*>(buffer.vaddr), static_cast<size_t>(buffer.len) };
-	uint16_t oacs{ read_field<uint16_t>(buffer_data, NVME_IDENTIFY_CTRL_OACS) };
-	uint32_t sgls{ read_field<uint32_t>(buffer_data, NVME_IDENTIFY_CTRL_SGLS) };
+	uint32_t sgls;
+	std::memcpy(&sgls, static_cast<std::byte*>(buffer.vaddr) + NVME_IDENTIFY_CTRL_SGLS, sizeof(sgls));
 	if (sgls) {
 		uint32_t alignment{ NVME_FIELD_GET(sgls, IDENTIFY_CTRL_SGLS_ALIGNMENT) };
 
@@ -61,7 +62,11 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 			ctrl_.get()->flags |= NVME_CTRL_F_SGLS_DWORD_ALIGNMENT;
 	}
 
-    uint64_t cap{ mmio_read64(static_cast<char*>(ctrl_.get()->regs) + NVME_REG_CAP) };
+	// end of nvme_init()
+
+	uint64_t cap{ mmio_read64(static_cast<char*>(ctrl_.get()->regs) + NVME_REG_CAP) };
+    logging::check_condition(cap != std::numeric_limits<uint64_t>::max());
+	doorbell_stride_ = NVME_FIELD_GET(cap, CAP_DSTRD);
 }
 
 int NvmeDriver::submitCmd(int qid, bool op_write) {

@@ -4,7 +4,6 @@
 
 #include <vfn/nvme.h>
 
-#include <concepts>
 #include <cstring>
 #include <span>
 #include <string>
@@ -26,19 +25,9 @@ public:
     };
 
 private:
-    template <std::integral T>
-    T read_field(std::span<const std::byte> data, size_t offset) noexcept;
-
     NvmeCtrl ctrl_;
     int curr_qid_;
     uint8_t doorbell_stride_;
 };
-
-template <std::integral T>
-T NvmeDriver::read_field(std::span<const std::byte> data, size_t offset) noexcept {
-	T val;
-	std::memcpy(&val, data.subspan(offset, sizeof(T)).data(), sizeof(T));
-	return val;
-}
 
 }
