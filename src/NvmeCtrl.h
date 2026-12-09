@@ -21,6 +21,8 @@ public:
     nvme_ctrl* get() noexcept;
     const nvme_ctrl* get() const noexcept;
 
+    void sendAdminCommand(nvme_cmd& cmd);
+
 private:
     nvme_ctrl ctrl_;
 };

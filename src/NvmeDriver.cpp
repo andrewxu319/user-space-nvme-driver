@@ -1,6 +1,7 @@
 #include "NvmeDriver.h"
 
 #include "types.h"
+#include "Queue.h"
 #include "utils/logging.h"
 #include "utils/sys.h"
 
@@ -32,7 +33,7 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 	if (ctrl_.get()->flags & NVME_CTRL_F_ADMINISTRATIVE)
 		return;
 
-	union nvme_cmd cmd{
+	nvme_cmd cmd{
 		.opcode = NVME_ADMIN_SET_FEATURES,
 	};
 	cmd.features.fid = NVME_FEAT_FID_NUM_QUEUES;
@@ -67,6 +68,8 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 	uint64_t cap{ mmio_read64(static_cast<char*>(ctrl_.get()->regs) + NVME_REG_CAP) };
     logging::check_condition(cap != std::numeric_limits<uint64_t>::max());
 	doorbell_stride_ = NVME_FIELD_GET(cap, CAP_DSTRD);
+
+	Queue<Sqe> sq{ ctrl_, 0, 32, doorbell_stride_, 1 };
 }
 
 int NvmeDriver::submitCmd(int qid, bool op_write) {
