@@ -34,10 +34,13 @@ CompletionQueue::~CompletionQueue() {
 
 QueueStatus CompletionQueue::reap()
 {
+    bool reaped{};
+
     while (true) {
         const Cqe* curr{ static_cast<Cqe*>(queue_.dma_buf_.get()->vaddr) + head_ };
-        if ((*reinterpret_cast<const volatile uint16_t*>(&curr->sfp) & 0x1) == phase_) { // if different
-            if (++head_ == queue_.depth_) {
+        if ((*reinterpret_cast<const volatile uint16_t*>(&curr->sfp) & 0x1) != phase_) { // if different
+            reaped = true;
+            if (++head_ == queue_.depth_) [[unlikely]] {
                 head_ = 0;
                 phase_ ^= 0x1; // flip phase
             }
@@ -46,7 +49,16 @@ QueueStatus CompletionQueue::reap()
         }
     }
 
+    if (!reaped) {
+        return QueueStatus::Redundant;
+    }
+
     dma_rmb(); // load barrier
+
+    // do more stuff
+
+    mb();
+    *queue_.doorbell_ = head_;
 
     return QueueStatus::Success;
 }
