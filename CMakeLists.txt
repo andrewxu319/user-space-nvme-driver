@@ -13,6 +13,16 @@ Project(UserSpaceNVMeDriver LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+option(EMIT_ASM "Emit assembly" ON)
+if(EMIT_ASM)
+    add_compile_options(-save-temps=obj -gdwarf-4 -masm=intel -fno-asynchronous-unwind-tables)
+    # make disassembly explorer see the correct directory
+    set(asm_dir ${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/nvme_driver.dir)
+    file(MAKE_DIRECTORY ${asm_dir})
+    file(CREATE_LINK . ${asm_dir}/src SYMBOLIC)
+endif()
+
 find_package(PkgConfig REQUIRED)
 
 set(MESON_PKG_DIR "{CMAKE_SOURCE_DIR}/lib/libvfn/install/${CMAKE_BUILD_TYPE}")
