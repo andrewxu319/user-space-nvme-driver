@@ -51,3 +51,7 @@ wrapping c code idiomatically
 
 std::expected. fine to put on hot path
 - std::exception is not fine, but still stays in user space
+
+pool allocator
+std::construct_at()
+std::forward() for in-place construction

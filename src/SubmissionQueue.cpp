@@ -3,13 +3,13 @@
 #include "types.h"
 
 #include <cstring>
-#include <immintrin.h>
 
 namespace nvme_driver
 {
 
 SubmissionQueue::SubmissionQueue(NvmeCtrl &ctrl, uint16_t qid, uint32_t depth, uint8_t doorbell_stride, uint16_t cqid)
     : queue_{ ctrl, qid, depth, doorbell_stride },
+    in_flight_{ depth },
     tail_{},
     published_tail_{ depth - 1 },
     cqid_{ cqid }
@@ -38,7 +38,7 @@ SubmissionQueue::~SubmissionQueue() {
 QueueStatus SubmissionQueue::post(Sqe &sqe) {
     std::memcpy(static_cast<Sqe*>(queue_.dma_buf_.get()->vaddr) + tail_, &sqe, sizeof(Sqe));
 
-    if (++tail_ == queue_.depth_) {
+    if (++tail_ == queue_.depth_) [[unlikely]] {
         tail_ = 0;
     }
 
@@ -51,7 +51,7 @@ QueueStatus SubmissionQueue::ringDoorbell() {
     }
 
     // memory barrier
-    _mm_sfence();
+    wmb();
 
     *reinterpret_cast<volatile uint32_t*>(queue_.doorbell_) = tail_;
 
