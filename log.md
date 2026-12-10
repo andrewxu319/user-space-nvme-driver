@@ -41,3 +41,13 @@ meson setup Release --buildtype=release --prefix=$HOME/user-space-nvme-driver/li
 ninja -C Release
 meson install -C Release
 ```
+
+## interesting stuff
+raii wrappers
+exceptions, exceptions in destructors
+templates, concepts
+compile time template parameter-conditional class member variables & constructor versions
+wrapping c code idiomatically
+
+std::expected. fine to put on hot path
+- std::exception is not fine, but still stays in user space

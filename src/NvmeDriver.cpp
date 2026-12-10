@@ -1,7 +1,8 @@
 #include "NvmeDriver.h"
 
 #include "types.h"
-#include "Queue.h"
+#include "CompletionQueue.h"
+#include "SubmissionQueue.h"
 #include "utils/logging.h"
 #include "utils/sys.h"
 
@@ -69,7 +70,8 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
     logging::check_condition(cap != std::numeric_limits<uint64_t>::max());
 	doorbell_stride_ = NVME_FIELD_GET(cap, CAP_DSTRD);
 
-	Queue<Sqe> sq{ ctrl_, 0, 32, doorbell_stride_, 1 };
+	CompletionQueue cq{ ctrl_, 0, 32, doorbell_stride_ };
+	SubmissionQueue sq{ ctrl_, 1, 32, doorbell_stride_, 0 };
 }
 
 int NvmeDriver::submitCmd(int qid, bool op_write) {

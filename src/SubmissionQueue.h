@@ -1,0 +1,27 @@
+#pragma once
+
+#include "Queue.h"
+
+namespace nvme_driver
+{
+
+class SubmissionQueue {
+public:
+    SubmissionQueue(NvmeCtrl& ctrl, uint16_t qid, uint32_t depth, uint8_t doorbell_stride, uint16_t cqid);
+    ~SubmissionQueue();
+    SubmissionQueue(const SubmissionQueue& other) = delete;
+    SubmissionQueue(SubmissionQueue&& other) noexcept = delete;
+    SubmissionQueue& operator=(const SubmissionQueue& other) = delete;
+    SubmissionQueue& operator=(SubmissionQueue&& other) noexcept = delete;
+
+    QueueStatus post(Sqe& sqe); // push to queue, but dont notify controller yet
+    QueueStatus ringDoorbell();
+
+private:
+    Queue<Sqe> queue_;
+    uint32_t tail_;
+    uint32_t published_tail_;
+    uint16_t cqid_; // qid of corresponding cq
+};
+
+}
