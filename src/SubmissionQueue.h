@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Queue.h"
+#include "data_structures/PoolAllocator.h"
 
 namespace nvme_driver
 {
@@ -19,6 +20,7 @@ public:
 
 private:
     Queue<Sqe> queue_;
+    PoolAllocator<Sqe> in_flight_;
     uint32_t tail_;
     uint32_t published_tail_;
     uint16_t cqid_; // qid of corresponding cq
