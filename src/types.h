@@ -9,6 +9,9 @@
  * Public License version 2.1 or later or the MIT license. See the
  * COPYING and LICENSE files for more information.
  */
+#pragma once
+
+#include <cstddef>
 
 #define NVME_FIELD_GET(value, name) \
 	(((value) >> NVME_##name##_SHIFT) & NVME_##name##_MASK)
@@ -213,3 +216,5 @@ enum nvme_virt_mgmt_act {
 	NVME_VIRT_MGMT_ACTION_SECONDARY_ASSIGN_FLEXIBLE = 0x8,
 	NVME_VIRT_MGMT_ACTION_SECONDARY_ONLINE          = 0x9,
 };
+
+using Iova = uint64_t;

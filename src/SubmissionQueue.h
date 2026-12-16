@@ -15,11 +15,11 @@ public:
     SubmissionQueue& operator=(const SubmissionQueue& other) = delete;
     SubmissionQueue& operator=(SubmissionQueue&& other) noexcept = delete;
 
-    QueueStatus post(Sqe& sqe); // push to queue, but dont notify controller yet
+    QueueStatus post(IoSqe& sqe); // push to queue, but dont notify controller yet
     QueueStatus ringDoorbell();
     void complete(uint16_t cid);
 
-    Queue<Sqe> queue_;
+    Queue<IoSqe> queue_;
 
 private:
     struct InFlightCmd {
