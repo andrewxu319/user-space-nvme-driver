@@ -35,15 +35,15 @@ SubmissionQueue::~SubmissionQueue() {
     queue_.ctrl_.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
 }
 
-QueueStatus SubmissionQueue::post(Sqe &sqe) {
+QueueStatus SubmissionQueue::post(IoSqe& sqe) {
     auto [cmd, cid]{ in_flight_.allocate() };
     if (!cmd) {
         return QueueStatus::Full;
     }
 
-    sqe.cid = cid;
+    sqe.sqe_.cid = cid;
 
-    std::memcpy(static_cast<Sqe*>(queue_.dma_buf_.get()->vaddr) + tail_, &sqe, sizeof(Sqe));
+    std::memcpy(static_cast<Sqe*>(queue_.dma_buf_.get()->vaddr) + tail_, &sqe.sqe_, sizeof(Sqe));
 
     if (++tail_ == queue_.depth_) [[unlikely]] {
         tail_ = 0;

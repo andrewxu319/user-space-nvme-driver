@@ -1,0 +1,84 @@
+#pragma once
+
+#include "Sqe.h"
+
+namespace nvme_driver
+{
+
+struct Fuse {
+	bool compare;
+	bool write;
+};
+struct SglDescr {
+	Iova addr;
+	uint32_t len;
+	// reserved / padding
+	uint8_t : 8;
+	uint8_t : 8;
+	uint8_t : 8;
+	uint8_t type;
+};
+
+class IoSqe : public Sqe {
+public:
+    enum class Opcode : uint8_t;
+
+	Opcode getOpcode() const;
+	void setOpcode(Opcode opcode);
+	Fuse getFuse() const;
+	void setFuse(bool compare, bool write);
+	uint32_t getNsid() const;
+	void setNsid(uint32_t nsid);
+	uint64_t getMptr() const;
+	void setMptr(uint64_t mptr);
+    SglDescr getDptrSgl() const;
+    void setDptrSgl(Iova addr, uint32_t len, uint8_t type);
+};
+
+/**
+ * MODIFIED FROM https://github.com/linux-nvme/libnvme/blob/master/src/nvme/types.h
+ * @Flush:		Flush
+ * @Write:		Write
+ * @Read:		Read
+ * @WriteUncor:	Write Uncorrectable
+ * @Compare:		Compare
+ * @WriteZeroes:	write Zeros
+ * @Dsm:		Dataset Management
+ * @Verify:		Verify
+ * @ResvRegister:	Reservation Register
+ * @ResvReport:	Reservation Report
+ * @ResvAcquire:	Reservation Acquire
+ * @IoMgmtRecv:	I/O Management Receive
+ * @ResvRelease:	Reservation Release
+ * @Cancel:		Cancel
+ * @Copy:		Copy
+ * @IoMgmtSend:	I/O Management Send
+ * @ZnsCmdMgmtSend:	Zone Management Send
+ * @ZnsCmdMgmtRecv:	Zone Management Receive
+ * @ZnsCmdAppend:	Zone Append
+ * @Fabric:		Fabric Commands
+ */
+enum class IoSqe::Opcode : uint8_t {
+	Flush		= 0x00,
+	Write		= 0x01,
+	Read		= 0x02,
+	WriteUncor	= 0x04,
+	Compare	= 0x05,
+	WriteZeroes	= 0x08,
+	Dsm		= 0x09,
+	Verify		= 0x0c,
+	ResvRegister	= 0x0d,
+	ResvReport	= 0x0e,
+	ResvAcquire	= 0x11,
+	IoMgmtRecv	= 0x12,
+	ResvRelease	= 0x15,
+	Cancel		= 0x18,
+	Copy		= 0x19,
+	IoMgmtSend	= 0x1d,
+	ZonedMgmtSend	= 0x79,
+	ZonedMgmtRecv	= 0x7a,
+	ZonedAppend	= 0x7d,
+	Fabric		= 0x7f,
+};
+
+}

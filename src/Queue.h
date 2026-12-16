@@ -1,8 +1,8 @@
 #pragma once
 
-#include <NvmeCtrl.h>
-
-#include <DmaBuf.h>
+#include "DmaBuf.h"
+#include "IoSqe.h"
+#include "NvmeCtrl.h"
 
 #include <vfn/nvme.h>
 
@@ -12,17 +12,15 @@
 namespace nvme_driver
 {
 
-
 enum class QueueStatus : uint8_t {
     Success = 0,
-    Error, // todo: add more error types
+    Full, // todo: add more error types
     Redundant // don't need to ring doorbell bc we already did elsewhere
 };
 
-using Sqe = nvme_cmd;
 using Cqe = nvme_cqe;
 template <typename T>
-concept QueueEntry = std::same_as<T, Sqe> || std::same_as<T, Cqe>;
+concept QueueEntry = std::same_as<T, IoSqe> || std::same_as<T, Cqe>;
 
 template <QueueEntry T>
 class Queue {
