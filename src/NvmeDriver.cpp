@@ -1,8 +1,6 @@
 #include "NvmeDriver.h"
 
 #include "types.h"
-#include "CompletionQueue.h"
-#include "SubmissionQueue.h"
 #include "utils/logging.h"
 #include "utils/sys.h"
 

@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Queue.h"
+#include "SubmissionQueue.h"
 
 #include <optional>
+#include <vector>
 
 namespace nvme_driver
 {
@@ -18,8 +20,10 @@ public:
 
     QueueStatus reap();
 
-private:
     Queue<Cqe> queue_;
+
+private:
+    std::vector<SubmissionQueue*> sqs_; // linearly searched for qid. longer list = slower
     uint32_t head_;
     std::optional<uint16_t> interrupt_vector_;
     uint8_t phase_;

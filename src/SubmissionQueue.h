@@ -17,10 +17,16 @@ public:
 
     QueueStatus post(Sqe& sqe); // push to queue, but dont notify controller yet
     QueueStatus ringDoorbell();
+    void complete(uint16_t cid);
+
+    Queue<Sqe> queue_;
 
 private:
-    Queue<Sqe> queue_;
-    PoolAllocator<Sqe> in_flight_;
+    struct InFlightCmd {
+        ;
+    };
+
+    PoolAllocator<InFlightCmd, uint32_t> in_flight_;
     uint32_t tail_;
     uint32_t published_tail_;
     uint16_t cqid_; // qid of corresponding cq

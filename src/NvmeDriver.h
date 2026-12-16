@@ -2,12 +2,16 @@
 
 #include "NvmeCtrl.h"
 
+#include "CompletionQueue.h"
+#include "SubmissionQueue.h"
+
 #include <vfn/nvme.h>
 
 #include <cstring>
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace nvme_driver
 {
@@ -26,6 +30,8 @@ public:
 
 private:
     NvmeCtrl ctrl_;
+    std::vector<CompletionQueue> cqs_;
+    std::vector<SubmissionQueue> sqs_;
     int curr_qid_;
     uint8_t doorbell_stride_;
 };

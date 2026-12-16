@@ -36,6 +36,13 @@ SubmissionQueue::~SubmissionQueue() {
 }
 
 QueueStatus SubmissionQueue::post(Sqe &sqe) {
+    auto [cmd, cid]{ in_flight_.allocate() };
+    if (!cmd) {
+        return QueueStatus::Full;
+    }
+
+    sqe.cid = cid;
+
     std::memcpy(static_cast<Sqe*>(queue_.dma_buf_.get()->vaddr) + tail_, &sqe, sizeof(Sqe));
 
     if (++tail_ == queue_.depth_) [[unlikely]] {
@@ -56,6 +63,10 @@ QueueStatus SubmissionQueue::ringDoorbell() {
     *reinterpret_cast<volatile uint32_t*>(queue_.doorbell_) = tail_;
 
     return QueueStatus::Success;
+}
+
+void SubmissionQueue::complete(uint16_t cid) {
+    in_flight_.deallocate(cid);
 }
 
 }
