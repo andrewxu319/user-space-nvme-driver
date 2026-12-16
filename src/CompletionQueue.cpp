@@ -2,6 +2,8 @@
 
 #include "types.h"
 
+#include <algorithm>
+
 namespace nvme_driver
 {
 
@@ -34,12 +36,24 @@ CompletionQueue::~CompletionQueue() {
 
 QueueStatus CompletionQueue::reap()
 {
-    bool reaped{};
+    uint32_t old_head{ head_ };
 
-    while (true) {
-        const Cqe* curr{ static_cast<Cqe*>(queue_.dma_buf_.get()->vaddr) + head_ };
-        if ((*reinterpret_cast<const volatile uint16_t*>(&curr->sfp) & 0x1) != phase_) { // if different
-            reaped = true;
+    const Cqe* queues_base{ static_cast<Cqe*>(queue_.dma_buf_.get()->vaddr) };
+
+    while (true) { // TODO (maybe): max reap limit + return code indicating this
+        const Cqe* cqe{ queues_base + head_ };
+        if ((*reinterpret_cast<const volatile uint16_t*>(&cqe->sfp) & 0x1) != phase_) { // if different
+            dma_rmb(); // load barrier
+
+            // TODO: change search to start where the prev search ended
+            // loop thru all sq's to find which one matches the request's sqid
+            auto it{ std::find_if(sqs_.begin(), sqs_.end(), [cqe](const SubmissionQueue* sq) {
+                return sq->queue_.qid_ == cqe->sqid;
+            } ) };
+            if (it != sqs_.end()) [[likely]] {
+                (*it)->complete(cqe->cid);
+            }
+
             if (++head_ == queue_.depth_) [[unlikely]] {
                 head_ = 0;
                 phase_ ^= 0x1; // flip phase
@@ -49,13 +63,9 @@ QueueStatus CompletionQueue::reap()
         }
     }
 
-    if (!reaped) {
+    if (head_ == old_head) {
         return QueueStatus::Redundant;
     }
-
-    dma_rmb(); // load barrier
-
-    // do more stuff
 
     mb();
     *queue_.doorbell_ = head_;

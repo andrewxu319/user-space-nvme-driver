@@ -1,3 +1,5 @@
+// deallocate() doesn't have safety checks. also doesn't check for double deallocations
+
 #pragma once
 
 #include <array>
@@ -73,10 +75,7 @@ void PoolAllocator<T, IndexT>::deallocate(T* node) {
 
 template <TriviallyPoolable T, std::unsigned_integral IndexT>
 void PoolAllocator<T, IndexT>::deallocate(IndexT node) {
-    data_[node].next = full_marker;
-    if (!isFull()) {
-        data_[freelist_].next = node.next;
-    }
+    data_[node].next = freelist_;
     freelist_ = node;
 }
 
