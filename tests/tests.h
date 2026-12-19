@@ -2,21 +2,16 @@
 
 #include "NvmeDriver.h"
 
-#include <string>
+#include <string_view>
 
 namespace nvme_driver::testing
 {
 
-class Tests {
-public:
-    explicit Tests(const std::string& bdf = "0000:01:00.0");
+bool run(bool (&test)(NvmeDriver&), std::string_view test_name, NvmeDriver& driver);
+void resetDriver();
 
-    void testFlush();
-    void testWriteReadOneBlock();
-    void testWriteReadMultiPage();
-
-private:
-    NvmeDriver driver_;
-};
+bool testFlush(NvmeDriver& driver);
+bool testWriteReadOneBlock(NvmeDriver& driver);
+bool testWriteReadMultiPage(NvmeDriver& driver);
 
 }
