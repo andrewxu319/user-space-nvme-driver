@@ -2,6 +2,7 @@
 
 #include "CompletionQueue.h"
 #include "DmaBuf.h"
+#include "NvmeDriver.h"
 #include "SubmissionQueue.h"
 #include "utils/logging.h"
 
@@ -15,10 +16,10 @@
 namespace nvme_driver::testing
 {
 
-bool run(bool (&test)(NvmeDriver&), std::string_view test_name, NvmeDriver& driver) {
+bool run(bool (&test)(const std::string&), std::string_view test_name, const std::string& bdf) {
     std::println("Running test: {}", test_name);
 
-    bool result{ test(driver) };
+    bool result{ test(bdf) };
 
     std::println("Result: {}", result ? "passed" : "failed");
     std::print("======================\n\n");
@@ -26,8 +27,12 @@ bool run(bool (&test)(NvmeDriver&), std::string_view test_name, NvmeDriver& driv
     return result;
 }
 
-bool testFlush(NvmeDriver& driver)
+bool testFlush(const std::string& bdf)
 {
+    NvmeDriver driver{ bdf };
+    Qid cqid{ driver.addCq(32) };
+    Qid sqid{ driver.addSq(32, cqid) };
+
     auto cqe_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Flush,
         Sqe::Psdt::Prp,
@@ -38,7 +43,7 @@ bool testFlush(NvmeDriver& driver)
         0,
         0,
         0, 0, 0, 0, 0, 0
-    }, 1, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(cqe_expected.has_value());
 
     const Cqe& cqe{ *cqe_expected };
@@ -46,7 +51,11 @@ bool testFlush(NvmeDriver& driver)
     return cqe.getStatus().sc == Cqe::StatusCode::Success;
 }
 
-bool testWriteReadOneBlock(NvmeDriver& driver) {
+bool testWriteReadOneBlock(const std::string& bdf) {
+    NvmeDriver driver{ bdf };
+    Qid cqid{ driver.addCq(32) };
+    Qid sqid{ driver.addSq(32, cqid) };
+
     size_t lba{ driver.lba };
     uint16_t num_blocks{ 1 };
     // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
@@ -77,7 +86,7 @@ bool testWriteReadOneBlock(NvmeDriver& driver) {
         0,
         0,
         0
-    }, 1, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(wr_cqe_expected.has_value());
     const Cqe& wr_cqe{ *wr_cqe_expected };
     logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
@@ -99,7 +108,7 @@ bool testWriteReadOneBlock(NvmeDriver& driver) {
         0,
         0,
         0
-    }, 1, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(rd_cqe_expected.has_value());
     const Cqe& rd_cqe{ *rd_cqe_expected };
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
@@ -108,7 +117,11 @@ bool testWriteReadOneBlock(NvmeDriver& driver) {
     return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
 }
 
-bool testWriteReadMultiPage(NvmeDriver& driver) {
+bool testWriteReadMultiPage(const std::string& bdf) {
+    NvmeDriver driver{ bdf };
+    Qid cqid{ driver.addCq(32) };
+    Qid sqid{ driver.addSq(32, cqid) };
+
     size_t lba{ driver.lba };
     size_t page_size{ driver.device_page_size };
 
@@ -166,7 +179,7 @@ bool testWriteReadMultiPage(NvmeDriver& driver) {
         0,
         0,
         0
-    }, 1, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(wr_cqe_expected.has_value());
     const Cqe& wr_cqe{ *wr_cqe_expected };
     logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
@@ -188,7 +201,7 @@ bool testWriteReadMultiPage(NvmeDriver& driver) {
         0,
         0,
         0
-    }, 1, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(rd_cqe_expected.has_value());
     const Cqe& rd_cqe{ *rd_cqe_expected };
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);

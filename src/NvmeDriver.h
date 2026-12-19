@@ -28,6 +28,9 @@ public:
 
     explicit NvmeDriver(const std::string& bdf = "0000:01:00.0"); // bus, device, function
 
+    Qid addCq(uint32_t depth);
+    Qid addSq(uint32_t depth, Qid cqid);
+
     DmaBuf dmaAllocate(size_t size);
 
     std::expected<Cqe, Error> submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
@@ -46,7 +49,8 @@ private:
     static constexpr size_t max_queue_pairs{ 64 };
     std::array<std::optional<CompletionQueue>, max_queue_pairs> cqs_; // vector of queues causes move/copy on reallocation. also this makes sure we can do random deletion. indices are qid's
     std::array<std::optional<SubmissionQueue>, max_queue_pairs> sqs_; // DO NOT USE SLOT 0 (reserved for admin queue)
-    Qid curr_qid_;
+    Qid curr_cqid_; // currently assume no queue removals. with removals, loop through cqs_ and sqs_ to find a free one
+    Qid curr_sqid_; // currently assume no queue removals. with removals, loop through cqs_ and sqs_ to find a free one
     uint8_t doorbell_stride_;
 };
 

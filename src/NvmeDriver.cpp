@@ -17,7 +17,8 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
     : ctrl_{ bdf },
 	cqs_{},
 	sqs_{},
-    curr_qid_{ 0 }
+    curr_cqid_{ 1 },
+	curr_sqid_{ 1 }
 {
     static_assert(std::endian::native == std::endian::little);
 	
@@ -95,9 +96,25 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 	uint64_t mps_min{ 1ULL << (12 + NVME_FIELD_GET(cap, CAP_MPSMIN)) };
 	uint64_t mps_max{ 1ULL << (12 + NVME_FIELD_GET(cap, CAP_MPSMAX)) };
 	logging::checkCondition(device_page_size >= mps_min && device_page_size <= mps_max);
+}
 
-	cqs_[1].emplace(ctrl_, 1, 32, doorbell_stride_);
-	sqs_[1].emplace(ctrl_, 1, 32, doorbell_stride_, *cqs_[1]);
+// todo: full status code
+Qid NvmeDriver::addCq(uint32_t depth) {
+	if (curr_cqid_ == cqs_.size()) return 0;
+	logging::checkCondition(!cqs_[curr_cqid_].has_value());
+	cqs_[curr_cqid_].emplace(ctrl_, curr_cqid_, depth, doorbell_stride_);
+	curr_cqid_++;
+	return curr_cqid_ - 1;
+}
+
+Qid NvmeDriver::addSq(uint32_t depth, Qid cqid) {
+	if (curr_sqid_ == sqs_.size()) return 0;
+	logging::checkCondition(!sqs_[curr_sqid_].has_value());
+	logging::checkCondition(cqs_[cqid].has_value());
+
+	sqs_[curr_sqid_].emplace(ctrl_, curr_sqid_, depth, doorbell_stride_, *cqs_[cqid]);
+	curr_sqid_++;
+	return curr_sqid_ - 1;
 }
 
 // TODO: assert that it's page-aligned

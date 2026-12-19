@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <chrono>
 #include <optional>
+#include <print>
 #include <string>
 
 using namespace nvme_driver;
@@ -14,7 +15,15 @@ using namespace nvme_driver;
  * why put driver in an optional: allows for easy reset(), because NvmeDriver is not copyable (some of the members are not copyable) => can't copy a newly constructed temporary object into driver. making it movable is an option but i'm not sure if it makes sense to move a driver
  */
 
-#define RUN_TEST(test) testing::run(testing::test, #test, *driver)
+#define RUN_TEST(test) \
+    { \
+        bool status{ testing::run(testing::test, #test, bdf) }; \
+        if (status) { \
+            passed++; \
+        } else { \
+            failed++; \
+        } \
+    }
 
 int main(int argc, char* argv[]) {
     std::string bdf{};
@@ -24,11 +33,15 @@ int main(int argc, char* argv[]) {
         bdf = argv[1];
     }
 
-    std::optional<NvmeDriver> driver{ bdf };
+    int passed{};
+    int failed{};
 
     RUN_TEST(testFlush);
     RUN_TEST(testWriteReadOneBlock);
     RUN_TEST(testWriteReadMultiPage);
+    
+    std::println("Passed: {}", passed);
+    std::println("Failed: {}", failed);
     
     return 0;
 }

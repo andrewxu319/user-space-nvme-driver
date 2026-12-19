@@ -17,7 +17,7 @@ public:
         PassKey() = default;
     };
 
-    CompletionQueue(NvmeCtrl& ctrl, uint16_t qid, uint32_t depth, uint8_t doorbell_stride, std::optional<uint16_t> interrupt_vector = std::nullopt);
+    CompletionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, std::optional<uint16_t> interrupt_vector = std::nullopt);
     ~CompletionQueue();
     CompletionQueue(const CompletionQueue& other) = delete;
     CompletionQueue(CompletionQueue&& other) noexcept = delete;
