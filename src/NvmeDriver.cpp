@@ -71,11 +71,13 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
     logging::checkCondition(cap != std::numeric_limits<uint64_t>::max());
 	doorbell_stride_ = NVME_FIELD_GET(cap, CAP_DSTRD);
 
-	cqs_[0].emplace(ctrl_, 0, 32, doorbell_stride_);
-	sqs_[0].emplace(ctrl_, 1, 32, doorbell_stride_, 0);
+	cqs_[1].emplace(ctrl_, 1, 32, doorbell_stride_);
+	sqs_[1].emplace(ctrl_, 1, 32, doorbell_stride_, *cqs_[1]);
 }
 
 std::expected<Cqe, NvmeDriver::Error> NvmeDriver::submitIoCmdSync(const IoSqe &cmd, Qid sqid, std::chrono::steady_clock::time_point deadline) {
+	assert(sqid > 0);
+
 	SubmissionQueue& sq{ *sqs_[sqid] };
     auto req_handle_expected{ sq.post(cmd) };
 	if (!req_handle_expected) {
@@ -84,10 +86,11 @@ std::expected<Cqe, NvmeDriver::Error> NvmeDriver::submitIoCmdSync(const IoSqe &c
 	}
 	sq.ringDoorbell();
 
-	CompletionQueue& cq{ *cqs_[sq.cqid_] };
+	CompletionQueue& cq{ *cqs_[sq.cq_.queue_.qid_] }; // go thru cqs_ to get a non-const reference
 	const Request& req{ *req_handle_expected->req_ };
 	
 	while (req.state != Request::State::Callback) [[unlikely]] {
+		cq.reap();
 		if (std::chrono::steady_clock::now() >= deadline) [[unlikely]] {
 			req_handle_expected->req_->state = Request::State::Orphan;
 			return std::unexpected(Error::Timeout);

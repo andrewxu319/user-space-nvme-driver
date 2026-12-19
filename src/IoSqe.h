@@ -5,27 +5,6 @@
 namespace nvme_driver
 {
 
-struct Fuse {
-	bool compare;
-	bool write;
-};
-
-struct SglDescr {
-	Iova addr;
-	uint32_t len;
-	// reserved / padding
-	uint8_t : 8;
-	uint8_t : 8;
-	uint8_t : 8;
-	uint8_t type;
-};
-
-enum class Psdt : uint8_t {
-	Prp = 0b00,
-	Sgl = 0b01,
-	SglWithMetadata = 0b10
-};
-
 class IoSqe : public Sqe {
 public:
     enum class Opcode : uint8_t;

@@ -19,6 +19,8 @@ IoSqe::IoSqe(
     uint64_t dword_14,
     uint64_t dword_15
 ) {
+    assert(nsid > 0);
+
     setOpcode(opcode);
     setPsdt(psdt);
     setFuse(fuse_compare, fuse_write);
@@ -72,7 +74,7 @@ void IoSqe::setOpcode(Opcode opcode) {
     sqe_.opcode = static_cast<uint8_t>(opcode);
 }
 
-Fuse IoSqe::getFuse() const {
+Sqe::Fuse IoSqe::getFuse() const {
     return { ((sqe_.flags & 0b01) != 0), ((sqe_.flags & 0b10) != 0) };
 }
 
@@ -82,7 +84,7 @@ void IoSqe::setFuse(bool compare, bool write) {
     sqe_.flags |= (write << 1);
 }
 
-Psdt IoSqe::getPsdt() const {
+Sqe::Psdt IoSqe::getPsdt() const {
     return static_cast<Psdt>((sqe_.flags >> 6) & 0b0000'0011);
 }
 
@@ -99,7 +101,7 @@ void IoSqe::setMptr(uint64_t mptr) {
     sqe_.mptr = mptr;
 }
 
-SglDescr IoSqe::getDptrSgl() const {
+Sqe::SglDescr IoSqe::getDptrSgl() const {
     return { sqe_.dptr.sgl.addr, sqe_.dptr.sgl.len, sqe_.dptr.sgl.type };
 }
 

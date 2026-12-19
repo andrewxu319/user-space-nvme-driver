@@ -19,7 +19,7 @@ void Sqe::setNsid(uint32_t nsid) {
     sqe_.nsid = nsid;
 }
 
-Prps Sqe::getDptrPrp() const {
+Sqe::Prps Sqe::getDptrPrp() const {
     return { sqe_.dptr.prp1, sqe_.dptr.prp2 };
 }
 

@@ -10,9 +10,11 @@
 namespace nvme_driver
 {
 
+class CompletionQueue;
+
 class SubmissionQueue {
 public:
-    SubmissionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, uint16_t cqid);
+    SubmissionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, CompletionQueue& cq);
     ~SubmissionQueue();
     SubmissionQueue(const SubmissionQueue& other) = delete;
     SubmissionQueue(SubmissionQueue&& other) noexcept = delete;
@@ -25,7 +27,7 @@ public:
     void complete(const Cqe& cqe);
 
     Queue<IoSqe> queue_;
-    const Qid cqid_; // qid of corresponding cq
+    const CompletionQueue& cq_;
 
 private:
     PoolAllocator<Request, uint32_t> in_flight_;

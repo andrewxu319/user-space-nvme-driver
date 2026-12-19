@@ -1,5 +1,7 @@
 #include "SubmissionQueue.h"
 
+#include "CompletionQueue.h"
+#include "utils/logging.h"
 #include "utils/types.h"
 
 #include <cstring>
@@ -7,9 +9,9 @@
 namespace nvme_driver
 {
 
-SubmissionQueue::SubmissionQueue(NvmeCtrl &ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, uint16_t cqid)
+SubmissionQueue::SubmissionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, CompletionQueue& cq)
     : queue_{ ctrl, qid, depth, doorbell_stride },
-    cqid_{ cqid },
+    cq_{ cq },
     in_flight_{ depth - 1 },
     tail_{},
     published_tail_{ depth - 1 },
@@ -24,9 +26,11 @@ SubmissionQueue::SubmissionQueue(NvmeCtrl &ctrl, Qid qid, uint32_t depth, uint8_
         .qid = qid,
         .qsize = static_cast<uint16_t>(depth - 1),
         .qflags = NVME_Q_PC,
-        .cqid = cqid
+        .cqid = cq.queue_.qid_
     } };
     ctrl.sendAdminCommand(cmd);
+
+    cq.addSq(this, {});
 }
 
 SubmissionQueue::~SubmissionQueue() {
@@ -52,6 +56,7 @@ std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe
 
     req->sqe = sqe;
     req->sqe.setCid(cid);
+    req->sq = this;
     req->state = Request::State::InFlight;
 
     queue_.entries_[tail_] = req->sqe;

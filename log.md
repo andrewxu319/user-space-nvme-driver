@@ -28,6 +28,8 @@ run
   <!-- -display vnc=127.0.0.1:1 -->
 ```
 
+setup sudo ssh
+
 ## libvfn
 ### building
 ```
@@ -57,3 +59,7 @@ std::construct_at()
 std::forward() for in-place construction
 
 weird object lifetime stuff (passing `CommandHandle` around, move-only, raii wrappers)
+
+defensive checks, asserts
+
+pass key pattern for friend access to specific functions

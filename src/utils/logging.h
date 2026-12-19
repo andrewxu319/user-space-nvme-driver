@@ -1,9 +1,12 @@
 #pragma once
 
+#include "Cqe.h"
+
 #include <exception>
 #include <format>
 #include <print>
 #include <source_location>
+#include <utility>
 
 namespace nvme_driver::logging
 { 
@@ -53,6 +56,31 @@ inline void checkStatus(int status) {
             "Error {}!", status
         ));
     }
+}
+
+inline void printCqe(const Cqe& cqe) {
+    std::println(R"(
+CQE--------
+    dw0: {},
+    dw1: {},
+    sqhd: {},
+    sqid: {},
+    cid: {},
+    phase: {},
+    status: {:#x},
+    more: {},
+    dnt: {}
+        )",
+        cqe.cqe_.dw0,
+        cqe.cqe_.dw1,
+        cqe.cqe_.sqhd,
+        cqe.cqe_.sqid,
+        cqe.cqe_.cid,
+        cqe.getStatus().phase,
+        std::to_underlying(cqe.getStatus().sc),
+        cqe.getStatus().more,
+        cqe.getStatus().dnt
+    );
 }
 
 }

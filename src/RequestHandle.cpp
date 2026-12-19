@@ -11,17 +11,17 @@ RequestHandle::RequestHandle(Request& req)
 }
 
 RequestHandle::RequestHandle(RequestHandle&& other) noexcept {
-    other.req_ = nullptr;
     req_ = other.req_;
+    other.req_ = nullptr;
 }
 
 RequestHandle& RequestHandle::operator=(RequestHandle&& other) noexcept {
     if (&other != this) {
-        other.req_ = nullptr;
         if (req_) {
             req_->sq->deallocate(*req_);
         }
         req_ = other.req_;
+        other.req_ = nullptr;
     }
     return *this;
 }
