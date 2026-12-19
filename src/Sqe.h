@@ -53,7 +53,7 @@ public:
     template <size_t DwordIdx> requires (isValidDwordIdx(DwordIdx))
     void setDword(uint32_t dword);
 
-    nvme_cmd sqe_;
+    nvme_cmd raw;
 
 protected: // prevent explicit instantiation of the base class
     Sqe() = default; // do this to keep it trivially constructible
@@ -64,13 +64,13 @@ uint32_t Sqe::getDword() const {
     // must use std::byte* instead of uint32_t bc of strict aliasing rule. std::byte is always allowed
     // use memcpy instead of dereferencing to read out 4 bytes instead of 1
     uint32_t result;
-    memcpy(&result, reinterpret_cast<const std::byte*>(&sqe_) + DwordIdx * sizeof(uint32_t), sizeof(uint32_t));
+    memcpy(&result, reinterpret_cast<const std::byte*>(&raw) + DwordIdx * sizeof(uint32_t), sizeof(uint32_t));
     return result;
 }
 
 template <size_t DwordIdx> requires (isValidDwordIdx(DwordIdx))
 void Sqe::setDword(uint32_t dword) {
-    memcpy(reinterpret_cast<std::byte*>(&sqe_) + DwordIdx * sizeof(uint32_t), &dword, sizeof(uint32_t));
+    memcpy(reinterpret_cast<std::byte*>(&raw) + DwordIdx * sizeof(uint32_t), &dword, sizeof(uint32_t));
 }
 
 }

@@ -6,28 +6,18 @@ namespace nvme_driver
 {
 
 NvmeCtrl::NvmeCtrl(const std::string& bdf)
-    : ctrl_{}
+    : raw{}
 {
-    logging::checkStatus(nvme_ctrl_init(&ctrl_, bdf.c_str(), nullptr));
+    logging::checkStatus(nvme_ctrl_init(&raw, bdf.c_str(), nullptr));
 }
 
 NvmeCtrl::~NvmeCtrl()
 {
-    nvme_close(&ctrl_);
-}
-
-nvme_ctrl* NvmeCtrl::get() noexcept
-{
-    return &ctrl_;
-}
-
-const nvme_ctrl *NvmeCtrl::get() const noexcept
-{
-    return &ctrl_;
+    nvme_close(&raw);
 }
 
 void NvmeCtrl::sendAdminCommand(nvme_cmd& cmd) {
-    logging::checkStatus(nvme_sync(&ctrl_, ctrl_.adminq.sq, &cmd, NULL, 0, NULL));
+    logging::checkStatus(nvme_sync(&raw, raw.adminq.sq, &cmd, NULL, 0, NULL));
 }
 
 }

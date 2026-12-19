@@ -28,6 +28,8 @@ public:
 
     explicit NvmeDriver(const std::string& bdf = "0000:01:00.0"); // bus, device, function
 
+    DmaBuf dmaAllocate(size_t size);
+
     std::expected<Cqe, Error> submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
 
     enum Opcode : uint8_t{

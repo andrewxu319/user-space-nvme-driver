@@ -3,6 +3,6 @@
 namespace nvme_driver::sys
 {
 
-inline long get_page_size();
+inline size_t getPageSize();
     
 }

@@ -10,23 +10,23 @@ namespace nvme_driver
 {
 
 SubmissionQueue::SubmissionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, CompletionQueue& cq)
-    : queue_{ ctrl, qid, depth, doorbell_stride },
-    cq_{ cq },
+    : queue{ ctrl, qid, depth, doorbell_stride },
+    cq{ cq },
     in_flight_{ depth - 1 },
     tail_{},
     published_tail_{ depth - 1 },
     depth_{ depth },
     occupancy_{}
 {
-    assert(1 <= qid && qid <= ctrl.get()->config.nsqa + 1);
+    assert(1 <= qid && qid <= ctrl.raw.config.nsqa + 1);
 
     nvme_cmd cmd{ .create_sq{
         .opcode = NVME_ADMIN_CREATE_SQ,
-        .prp1 = queue_.dma_buf_.get()->iova,
+        .prp1 = queue.dma_buf.raw.iova,
         .qid = qid,
         .qsize = static_cast<uint16_t>(depth - 1),
         .qflags = NVME_Q_PC,
-        .cqid = cq.queue_.qid_
+        .cqid = cq.queue.qid
     } };
     ctrl.sendAdminCommand(cmd);
 
@@ -37,10 +37,10 @@ SubmissionQueue::~SubmissionQueue() {
     nvme_cmd cmd{
         .delete_q{
             .opcode = NVME_ADMIN_DELETE_SQ,
-            .qid = queue_.qid_
+            .qid = queue.qid
         }
     };
-    queue_.ctrl_.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
+    queue.ctrl.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
 }
 
 std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe) {
@@ -59,9 +59,9 @@ std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe
     req->sq = this;
     req->state = Request::State::InFlight;
 
-    queue_.entries_[tail_] = req->sqe;
+    queue.entries[tail_] = req->sqe;
 
-    if (++tail_ == queue_.depth_) [[unlikely]] {
+    if (++tail_ == queue.depth) [[unlikely]] {
         tail_ = 0;
     }
 
@@ -76,7 +76,7 @@ QueueStatus SubmissionQueue::ringDoorbell() {
     // memory barrier
     wmb();
 
-    *reinterpret_cast<volatile uint32_t*>(queue_.doorbell_) = tail_;
+    *reinterpret_cast<volatile uint32_t*>(queue.doorbell) = tail_;
 
     return QueueStatus::Success;
 }
@@ -84,11 +84,11 @@ QueueStatus SubmissionQueue::ringDoorbell() {
 void SubmissionQueue::deallocate(Request& req) {
     assert(req.state == Request::State::Pending || req.state == Request::State::Callback);
     req.state = Request::State::Free;
-    in_flight_.deallocate(req.cqe.cqe_.cid);
+    in_flight_.deallocate(req.cqe.raw.cid);
 }
 
 void SubmissionQueue::complete(const Cqe& cqe) {
-    uint16_t cid{ cqe.cqe_.cid };
+    uint16_t cid{ cqe.raw.cid };
     Request& req{ in_flight_.get(cid) };
     
     

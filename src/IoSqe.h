@@ -19,12 +19,12 @@ public:
 		uint64_t mptr,
 		Iova dptr_prp1,
 		Iova dptr_prp2,
-		uint64_t dword_10 = 0,
-		uint64_t dword_11 = 0,
-		uint64_t dword_12 = 0,
-		uint64_t dword_13 = 0,
-		uint64_t dword_14 = 0,
-		uint64_t dword_15 = 0
+		uint64_t dword_10,
+		uint64_t dword_11,
+		uint64_t dword_12,
+		uint64_t dword_13,
+		uint64_t dword_14,
+		uint64_t dword_15
 	);
 	IoSqe(
 		Opcode opcode,
@@ -36,12 +36,12 @@ public:
 		Iova dptr_addr,
 		uint32_t dptr_len,
 		uint8_t dptr_type,
-		uint64_t dword_10 = 0,
-		uint64_t dword_11 = 0,
-		uint64_t dword_12 = 0,
-		uint64_t dword_13 = 0,
-		uint64_t dword_14 = 0,
-		uint64_t dword_15 = 0
+		uint64_t dword_10,
+		uint64_t dword_11,
+		uint64_t dword_12,
+		uint64_t dword_13,
+		uint64_t dword_14,
+		uint64_t dword_15
 	);
 	Opcode getOpcode() const;
 	void setOpcode(Opcode opcode);

@@ -29,7 +29,7 @@ public:
 
     QueueStatus reap();
 
-    Queue<Cqe> queue_;
+    Queue<Cqe> queue;
 
 private:
     std::vector<SubmissionQueue*> sqs_; // linearly searched for qid. longer list = slower

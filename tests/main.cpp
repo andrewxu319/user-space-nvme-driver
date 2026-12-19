@@ -1,7 +1,4 @@
-#include "CompletionQueue.h"
-#include "NvmeDriver.h"
-#include "SubmissionQueue.h"
-#include "utils/logging.h"
+#include "tests.h"
 
 #include <cstdio>
 #include <chrono>
@@ -17,21 +14,9 @@ int main(int argc, char* argv[]) {
         bdf = argv[1];
     }
 
-    NvmeDriver driver{ bdf };
+    testing::Tests tests{ bdf };
 
-    auto cqe_expected{ driver.submitIoCmdSync({
-        IoSqe::Opcode::Flush,
-        Sqe::Psdt::Prp,
-        false,
-        false,
-        1,
-        0,
-        0,
-        0
-    }, 1, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    assert(cqe_expected);
-
-    logging::printCqe(*cqe_expected);
+    tests.testFlush();
     
     return 0;
 }

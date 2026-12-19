@@ -15,7 +15,7 @@ public:
     RequestHandle& operator=(RequestHandle&& other) noexcept;
     ~RequestHandle();
 
-    Request* req_;
+    Request* req;
 };
 
 }

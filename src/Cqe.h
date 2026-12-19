@@ -20,7 +20,7 @@ public:
 
     Status getStatus() const;
 
-    nvme_cqe cqe_;
+    nvme_cqe raw;
 };
 
 static_assert(sizeof(Cqe::Status) == sizeof(uint16_t));
