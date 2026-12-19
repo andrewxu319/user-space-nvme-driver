@@ -15,13 +15,20 @@
 namespace nvme_driver::testing
 {
 
-Tests::Tests(const std::string &bdf)
-    : driver_{ bdf }
-{
+bool run(bool (&test)(NvmeDriver&), std::string_view test_name, NvmeDriver& driver) {
+    std::println("Running test: {}", test_name);
+
+    bool result{ test(driver) };
+
+    std::println("Result: {}", result ? "passed" : "failed");
+    std::print("======================\n\n");
+
+    return result;
 }
 
-void Tests::testFlush() {
-    auto cqe_expected{ driver_.submitIoCmdSync({
+bool testFlush(NvmeDriver& driver)
+{
+    auto cqe_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Flush,
         Sqe::Psdt::Prp,
         false,
@@ -34,17 +41,19 @@ void Tests::testFlush() {
     }, 1, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(cqe_expected.has_value());
 
-    logging::printCqe(*cqe_expected);
+    const Cqe& cqe{ *cqe_expected };
+    logging::printCqe(cqe);
+    return cqe.getStatus().sc == Cqe::StatusCode::Success;
 }
 
-void Tests::testWriteReadOneBlock() {
-    size_t lba{ driver_.lba };
+bool testWriteReadOneBlock(NvmeDriver& driver) {
+    size_t lba{ driver.lba };
     uint16_t num_blocks{ 1 };
     // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
     size_t arr_size_bytes{ num_blocks * lba };
     size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
-    DmaBuf wr_buf{ driver_.dmaAllocate(arr_size_bytes) };
-    DmaBuf rd_buf{ driver_.dmaAllocate(arr_size_bytes) };
+    DmaBuf wr_buf{ driver.dmaAllocate(arr_size_bytes) };
+    DmaBuf rd_buf{ driver.dmaAllocate(arr_size_bytes) };
 
     uint32_t* wr_arr{ static_cast<uint32_t*>(wr_buf.raw.vaddr) };
     std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
@@ -53,7 +62,7 @@ void Tests::testWriteReadOneBlock() {
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     // send write request
-    auto wr_cqe_expected{ driver_.submitIoCmdSync({
+    auto wr_cqe_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Write,
         Sqe::Psdt::Prp,
         false,
@@ -75,7 +84,7 @@ void Tests::testWriteReadOneBlock() {
     logging::printCqe(wr_cqe);
     
     // send read request
-    auto rd_cqe_expected{ driver_.submitIoCmdSync({
+    auto rd_cqe_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Read,
         Sqe::Psdt::Prp,
         false,
@@ -96,20 +105,20 @@ void Tests::testWriteReadOneBlock() {
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(rd_cqe);
 
-    std::println("Result: {}", memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+    return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
 }
 
-void Tests::testWriteReadMultiPage() {
-    size_t lba{ driver_.lba };
-    size_t page_size{ driver_.device_page_size };
+bool testWriteReadMultiPage(NvmeDriver& driver) {
+    size_t lba{ driver.lba };
+    size_t page_size{ driver.device_page_size };
 
     constexpr size_t num_pages{ 16 };
     uint16_t num_blocks{ static_cast<uint16_t>(num_pages * (page_size / lba)) };
     // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
     size_t arr_size_bytes{ num_blocks * lba };
     size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
-    DmaBuf wr_buf{ driver_.dmaAllocate(arr_size_bytes) };
-    DmaBuf rd_buf{ driver_.dmaAllocate(arr_size_bytes) };
+    DmaBuf wr_buf{ driver.dmaAllocate(arr_size_bytes) };
+    DmaBuf rd_buf{ driver.dmaAllocate(arr_size_bytes) };
 
     uint32_t* wr_arr{ static_cast<uint32_t*>(wr_buf.raw.vaddr) };
     std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
@@ -129,20 +138,20 @@ void Tests::testWriteReadMultiPage() {
         }
     };
     //
-    DmaBuf wr_prp_list_buf{ driver_.dmaAllocate(page_size) };
+    DmaBuf wr_prp_list_buf{ driver.dmaAllocate(page_size) };
     std::array<Iova, num_pages - 1>* wr_prp_list{ new (wr_prp_list_buf.raw.vaddr) std::array<Iova, num_pages - 1>{} };
     Iova wr_prp1{ wr_buf.raw.iova };
     Iova wr_prp2{ wr_prp_list_buf.raw.iova };
     fill_prp_list(*wr_prp_list, wr_prp1);
     //
-    DmaBuf rd_prp_list_buf{ driver_.dmaAllocate(page_size) };
+    DmaBuf rd_prp_list_buf{ driver.dmaAllocate(page_size) };
     std::array<Iova, num_pages - 1>* rd_prp_list{ new (rd_prp_list_buf.raw.vaddr) std::array<Iova, num_pages - 1>{} };
     Iova rd_prp1{ rd_buf.raw.iova };
     Iova rd_prp2{ rd_prp_list_buf.raw.iova };
     fill_prp_list(*rd_prp_list, rd_prp1);
 
     // send write request
-    auto wr_cqe_expected{ driver_.submitIoCmdSync({
+    auto wr_cqe_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Write,
         Sqe::Psdt::Prp,
         false,
@@ -164,7 +173,7 @@ void Tests::testWriteReadMultiPage() {
     logging::printCqe(wr_cqe);
     
     // send read request
-    auto rd_cqe_expected{ driver_.submitIoCmdSync({
+    auto rd_cqe_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Read,
         Sqe::Psdt::Prp,
         false,
@@ -185,7 +194,7 @@ void Tests::testWriteReadMultiPage() {
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(rd_cqe);
 
-    std::println("Result: {}", memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+    return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
 }
 
 }
