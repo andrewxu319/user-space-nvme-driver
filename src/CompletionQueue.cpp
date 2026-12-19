@@ -36,6 +36,14 @@ CompletionQueue::~CompletionQueue() {
     queue_.ctrl_.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
 }
 
+void CompletionQueue::addSq(SubmissionQueue *sq, PassKey) {
+    sqs_.push_back(sq);
+}
+
+void CompletionQueue::removeSq(SubmissionQueue *sq, PassKey) {
+    sqs_.erase(std::find(sqs_.begin(), sqs_.end(), sq));
+}
+
 QueueStatus CompletionQueue::reap()
 {
     uint32_t old_head{ head_ };

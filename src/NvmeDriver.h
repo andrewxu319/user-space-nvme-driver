@@ -40,7 +40,7 @@ private:
     NvmeCtrl ctrl_;
     static constexpr size_t max_queue_pairs{ 64 };
     std::array<std::optional<CompletionQueue>, max_queue_pairs> cqs_; // vector of queues causes move/copy on reallocation. also this makes sure we can do random deletion. indices are qid's
-    std::array<std::optional<SubmissionQueue>, max_queue_pairs> sqs_;
+    std::array<std::optional<SubmissionQueue>, max_queue_pairs> sqs_; // DO NOT USE SLOT 0 (reserved for admin queue)
     Qid curr_qid_;
     uint8_t doorbell_stride_;
 };
