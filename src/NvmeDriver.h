@@ -39,6 +39,7 @@ public:
     };
 
     size_t lba; // bytes
+    size_t device_page_size; // bytes
 
 private:
     NvmeCtrl ctrl_;
