@@ -7,7 +7,7 @@
 namespace nvme_driver
 {
 
-CompletionQueue::CompletionQueue(NvmeCtrl& ctrl, uint16_t qid, uint32_t depth, uint8_t doorbell_stride, std::optional<uint16_t> interrupt_vector)
+CompletionQueue::CompletionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, std::optional<uint16_t> interrupt_vector)
     : queue{ ctrl, qid, depth, doorbell_stride },
     head_{},
     interrupt_vector_{ interrupt_vector },
