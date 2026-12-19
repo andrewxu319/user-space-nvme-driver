@@ -18,13 +18,9 @@ public:
     NvmeCtrl& operator=(const NvmeCtrl& other) = delete;
     NvmeCtrl& operator=(NvmeCtrl&& other) = delete;
 
-    nvme_ctrl* get() noexcept;
-    const nvme_ctrl* get() const noexcept;
-
     void sendAdminCommand(nvme_cmd& cmd);
 
-private:
-    nvme_ctrl ctrl_;
+    nvme_ctrl raw;
 };
 
 }

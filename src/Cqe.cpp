@@ -6,7 +6,7 @@ namespace nvme_driver
 {
 
 Cqe::Status Cqe::getStatus() const {
-    return std::bit_cast<Status>(cqe_.sfp);
+    return std::bit_cast<Status>(raw.sfp);
 }
 
 }

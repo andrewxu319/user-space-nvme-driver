@@ -67,48 +67,48 @@ IoSqe::IoSqe(
 }
 
 IoSqe::Opcode IoSqe::getOpcode() const {
-    return static_cast<Opcode>(sqe_.opcode);
+    return static_cast<Opcode>(raw.opcode);
 }
 
 void IoSqe::setOpcode(Opcode opcode) {
-    sqe_.opcode = static_cast<uint8_t>(opcode);
+    raw.opcode = static_cast<uint8_t>(opcode);
 }
 
 Sqe::Fuse IoSqe::getFuse() const {
-    return { ((sqe_.flags & 0b01) != 0), ((sqe_.flags & 0b10) != 0) };
+    return { ((raw.flags & 0b01) != 0), ((raw.flags & 0b10) != 0) };
 }
 
 void IoSqe::setFuse(bool compare, bool write) {
-    sqe_.flags &= 0b1111'1100;
-    sqe_.flags |= compare;
-    sqe_.flags |= (write << 1);
+    raw.flags &= 0b1111'1100;
+    raw.flags |= compare;
+    raw.flags |= (write << 1);
 }
 
 Sqe::Psdt IoSqe::getPsdt() const {
-    return static_cast<Psdt>((sqe_.flags >> 6) & 0b0000'0011);
+    return static_cast<Psdt>((raw.flags >> 6) & 0b0000'0011);
 }
 
 void IoSqe::setPsdt(Psdt psdt) {
-    sqe_.flags &= 0b0011'1111;
-    sqe_.flags |= (static_cast<uint8_t>(psdt) << 6);
+    raw.flags &= 0b0011'1111;
+    raw.flags |= (static_cast<uint8_t>(psdt) << 6);
 }
 
 uint64_t IoSqe::getMptr() const {
-    return sqe_.mptr;
+    return raw.mptr;
 }
 
 void IoSqe::setMptr(uint64_t mptr) {
-    sqe_.mptr = mptr;
+    raw.mptr = mptr;
 }
 
 Sqe::SglDescr IoSqe::getDptrSgl() const {
-    return { sqe_.dptr.sgl.addr, sqe_.dptr.sgl.len, sqe_.dptr.sgl.type };
+    return { raw.dptr.sgl.addr, raw.dptr.sgl.len, raw.dptr.sgl.type };
 }
 
 void IoSqe::setDptrSgl(Iova addr, uint32_t len, uint8_t type) {
-    sqe_.dptr.sgl.addr = addr;
-    sqe_.dptr.sgl.len = len;
-    sqe_.dptr.sgl.type = type;
+    raw.dptr.sgl.addr = addr;
+    raw.dptr.sgl.len = len;
+    raw.dptr.sgl.type = type;
 }
 
 }

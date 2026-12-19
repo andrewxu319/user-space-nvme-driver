@@ -5,8 +5,9 @@
 namespace nvme_driver::sys
 {
 
-long get_page_size() {
-    static const long page_size{ sysconf(_SC_PAGE_SIZE) };
+// no error handling
+size_t getPageSize() {
+    static const size_t page_size{ static_cast<size_t>(sysconf(_SC_PAGE_SIZE)) };
     return page_size;
 }
     

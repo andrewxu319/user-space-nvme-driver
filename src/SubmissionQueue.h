@@ -26,8 +26,8 @@ public:
     void deallocate(Request& req);
     void complete(const Cqe& cqe);
 
-    Queue<IoSqe> queue_;
-    const CompletionQueue& cq_;
+    Queue<IoSqe> queue;
+    const CompletionQueue& cq;
 
 private:
     PoolAllocator<Request, uint32_t> in_flight_;
