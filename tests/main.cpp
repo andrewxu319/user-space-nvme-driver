@@ -17,6 +17,7 @@ int main(int argc, char* argv[]) {
     testing::Tests tests{ bdf };
 
     tests.testFlush();
+    tests.testWriteReadSmallArray();
     
     return 0;
 }

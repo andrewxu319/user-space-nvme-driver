@@ -38,6 +38,8 @@ public:
         Read = 0x02
     };
 
+    size_t lba; // bytes
+
 private:
     NvmeCtrl ctrl_;
     static constexpr size_t max_queue_pairs{ 64 };
