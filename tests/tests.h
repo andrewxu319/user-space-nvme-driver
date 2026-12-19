@@ -13,6 +13,7 @@ public:
 
     void testFlush();
     void testWriteReadOneBlock();
+    void testWriteReadMultiPage();
 
 private:
     NvmeDriver driver_;

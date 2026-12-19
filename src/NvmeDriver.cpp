@@ -81,9 +81,20 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 		// }
 	}
 
+	// get doorbell stride
 	uint64_t cap{ mmio_read64(static_cast<char*>(ctrl_.raw.regs) + NVME_REG_CAP) };
     logging::checkCondition(cap != std::numeric_limits<uint64_t>::max());
 	doorbell_stride_ = NVME_FIELD_GET(cap, CAP_DSTRD);
+
+	// get device_page_size
+	uint32_t cc{ mmio_read32(static_cast<char*>(ctrl_.raw.regs) + NVME_REG_CC) };
+	device_page_size = NVME_FIELD_GET(cc, CC_MPS);
+	if (device_page_size == 0) {
+		device_page_size = 4096; // if mps==0, it defaults to 4096
+	}
+	uint64_t mps_min{ 1ULL << (12 + NVME_FIELD_GET(cap, CAP_MPSMIN)) };
+	uint64_t mps_max{ 1ULL << (12 + NVME_FIELD_GET(cap, CAP_MPSMAX)) };
+	logging::checkCondition(device_page_size >= mps_min && device_page_size <= mps_max);
 
 	cqs_[1].emplace(ctrl_, 1, 32, doorbell_stride_);
 	sqs_[1].emplace(ctrl_, 1, 32, doorbell_stride_, *cqs_[1]);

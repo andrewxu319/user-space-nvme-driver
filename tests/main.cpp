@@ -17,7 +17,8 @@ int main(int argc, char* argv[]) {
     testing::Tests tests{ bdf };
 
     tests.testFlush();
-    tests.testWriteReadSmallArray();
+    tests.testWriteReadOneBlock();
+    tests.testWriteReadMultiPage();
     
     return 0;
 }

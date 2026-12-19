@@ -4,12 +4,12 @@
 #include "DmaBuf.h"
 #include "SubmissionQueue.h"
 #include "utils/logging.h"
-#include "utils/sys.h"
 
 #include <algorithm>
 #include <array>
 #include <execution>
 #include <print>
+#include <ranges>
 #include <span>
 
 namespace nvme_driver::testing
@@ -84,6 +84,95 @@ void Tests::testWriteReadOneBlock() {
         0,
         rd_buf.raw.iova,
         0,
+        1000, // slba lower 32 bits: "starting lba". arbitrary block number
+        0, // slba upper 32 bits
+        static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+        0,
+        0,
+        0
+    }, 1, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    logging::checkCondition(rd_cqe_expected.has_value());
+    const Cqe& rd_cqe{ *rd_cqe_expected };
+    logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
+    logging::printCqe(rd_cqe);
+
+    std::println("Result: {}", memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+}
+
+void Tests::testWriteReadMultiPage() {
+    size_t lba{ driver_.lba };
+    size_t page_size{ driver_.device_page_size };
+
+    constexpr size_t num_pages{ 16 };
+    uint16_t num_blocks{ static_cast<uint16_t>(num_pages * (page_size / lba)) };
+    // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
+    size_t arr_size_bytes{ num_blocks * lba };
+    size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
+    DmaBuf wr_buf{ driver_.dmaAllocate(arr_size_bytes) };
+    DmaBuf rd_buf{ driver_.dmaAllocate(arr_size_bytes) };
+
+    uint32_t* wr_arr{ static_cast<uint32_t*>(wr_buf.raw.vaddr) };
+    std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
+
+    uint32_t* rd_arr{static_cast<uint32_t*>(rd_buf.raw.vaddr) };
+    std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
+
+    // create prp lists for both buffers. put them in the prp2 fields. doing it like this because why not
+    auto page_indices{ std::views::iota(size_t{ 1 }, num_pages) };
+    auto fill_prp_list {
+        [page_indices, page_size](auto& prp_list, Iova base) {
+            std::for_each(std::execution::par_unseq, page_indices.begin(), page_indices.end(), 
+                [&prp_list, base, page_size] (size_t page_idx) {
+                    prp_list[page_idx - 1] = base + page_idx * page_size;
+                }
+            );
+        }
+    };
+    //
+    DmaBuf wr_prp_list_buf{ driver_.dmaAllocate(page_size) };
+    std::array<Iova, num_pages - 1>* wr_prp_list{ new (wr_prp_list_buf.raw.vaddr) std::array<Iova, num_pages - 1>{} };
+    Iova wr_prp1{ wr_buf.raw.iova };
+    Iova wr_prp2{ wr_prp_list_buf.raw.iova };
+    fill_prp_list(*wr_prp_list, wr_prp1);
+    //
+    DmaBuf rd_prp_list_buf{ driver_.dmaAllocate(page_size) };
+    std::array<Iova, num_pages - 1>* rd_prp_list{ new (rd_prp_list_buf.raw.vaddr) std::array<Iova, num_pages - 1>{} };
+    Iova rd_prp1{ rd_buf.raw.iova };
+    Iova rd_prp2{ rd_prp_list_buf.raw.iova };
+    fill_prp_list(*rd_prp_list, rd_prp1);
+
+    // send write request
+    auto wr_cqe_expected{ driver_.submitIoCmdSync({
+        IoSqe::Opcode::Write,
+        Sqe::Psdt::Prp,
+        false,
+        false,
+        1,
+        0,
+        wr_prp1,
+        wr_prp2,
+        1000, // slba lower 32 bits: "starting lba". arbitrary block number
+        0, // slba upper 32 bits
+        (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
+        0,
+        0,
+        0
+    }, 1, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    logging::checkCondition(wr_cqe_expected.has_value());
+    const Cqe& wr_cqe{ *wr_cqe_expected };
+    logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
+    logging::printCqe(wr_cqe);
+    
+    // send read request
+    auto rd_cqe_expected{ driver_.submitIoCmdSync({
+        IoSqe::Opcode::Read,
+        Sqe::Psdt::Prp,
+        false,
+        false,
+        1,
+        0,
+        rd_prp1,
+        rd_prp2,
         1000, // slba lower 32 bits: "starting lba". arbitrary block number
         0, // slba upper 32 bits
         static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
