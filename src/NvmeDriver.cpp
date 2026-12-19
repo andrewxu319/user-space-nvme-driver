@@ -21,51 +21,65 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 {
     static_assert(std::endian::native == std::endian::little);
 	
-	__autovar_s(iommu_dmabuf) buffer{};
-	
-	iommu_ctx* context{ __iommu_ctx(&ctrl_.raw) };
+	{
+		__autovar_s(iommu_dmabuf) buffer{};
+		
+		iommu_ctx* context{ __iommu_ctx(&ctrl_.raw) };
 
-	logging::checkStatus(nvme_reset(&ctrl_.raw));
+		logging::checkStatus(nvme_reset(&ctrl_.raw));
 
-	logging::checkStatus(nvme_configure_adminq(&ctrl_.raw, 0x0));
+		logging::checkStatus(nvme_configure_adminq(&ctrl_.raw, 0x0));
 
-	logging::checkStatus(nvme_enable(&ctrl_.raw));
+		logging::checkStatus(nvme_enable(&ctrl_.raw));
 
-	// stop early if device is an nvme administrative controller (no io queues)
-	if (ctrl_.raw.flags & NVME_CTRL_F_ADMINISTRATIVE)
-		return;
+		// stop early if device is an nvme administrative controller (no io queues)
+		if (ctrl_.raw.flags & NVME_CTRL_F_ADMINISTRATIVE)
+			return;
 
-	nvme_cmd cmd{
-		.opcode = NVME_ADMIN_SET_FEATURES,
-	};
-	cmd.features.fid = NVME_FEAT_FID_NUM_QUEUES;
-	cmd.features.cdw11 = NVME_FIELD_SET(ctrl_.raw.opts.nsqr, FEAT_NRQS_NSQR) | NVME_FIELD_SET(ctrl_.raw.opts.ncqr, FEAT_NRQS_NCQR);
-	struct nvme_cqe cqe;
-	logging::checkStatus(nvme_admin(&ctrl_.raw, &cmd, NULL, 0, &cqe));
+		nvme_cmd cmd{
+			.opcode = NVME_ADMIN_SET_FEATURES,
+		};
+		cmd.features.fid = NVME_FEAT_FID_NUM_QUEUES;
+		cmd.features.cdw11 = NVME_FIELD_SET(ctrl_.raw.opts.nsqr, FEAT_NRQS_NSQR) | NVME_FIELD_SET(ctrl_.raw.opts.ncqr, FEAT_NRQS_NCQR);
+		struct nvme_cqe cqe;
+		logging::checkStatus(nvme_admin(&ctrl_.raw, &cmd, NULL, 0, &cqe));
 
-	ctrl_.raw.config.nsqa = std::min(ctrl_.raw.opts.nsqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NSQR))); // num sq's allocated & requested
-	ctrl_.raw.config.ncqa = std::min(ctrl_.raw.opts.ncqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NCQR))); // num cq's allocated & requested
+		ctrl_.raw.config.nsqa = std::min(ctrl_.raw.opts.nsqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NSQR))); // num sq's allocated & requested
+		ctrl_.raw.config.ncqa = std::min(ctrl_.raw.opts.ncqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NCQR))); // num cq's allocated & requested
 
-	logging::checkStatus(iommu_get_dmabuf(context, &buffer, NVME_IDENTIFY_DATA_SIZE, IOMMU_MAP_EPHEMERAL));
+		logging::checkStatus(iommu_get_dmabuf(context, &buffer, NVME_IDENTIFY_DATA_SIZE, IOMMU_MAP_EPHEMERAL));
 
-	cmd.identify = (struct nvme_cmd_identify) {
-		.opcode = NVME_ADMIN_IDENTIFY,
-		.cns = NVME_IDENTIFY_CNS_CTRL,
-	};
-	logging::checkStatus(nvme_admin(&ctrl_.raw, &cmd, buffer.vaddr, buffer.len, NULL));
+		cmd.identify = (struct nvme_cmd_identify) {
+			.opcode = NVME_ADMIN_IDENTIFY,
+			.cns = NVME_IDENTIFY_CNS_CTRL,
+		};
+		logging::checkStatus(nvme_admin(&ctrl_.raw, &cmd, buffer.vaddr, buffer.len, NULL));
 
-	uint32_t sgls;
-	std::memcpy(&sgls, static_cast<std::byte*>(buffer.vaddr) + NVME_IDENTIFY_CTRL_SGLS, sizeof(sgls));
-	if (sgls) {
-		uint32_t alignment{ NVME_FIELD_GET(sgls, IDENTIFY_CTRL_SGLS_ALIGNMENT) };
+		uint32_t sgls;
+		std::memcpy(&sgls, static_cast<std::byte*>(buffer.vaddr) + NVME_IDENTIFY_CTRL_SGLS, sizeof(sgls));
+		if (sgls) {
+			uint32_t alignment{ NVME_FIELD_GET(sgls, IDENTIFY_CTRL_SGLS_ALIGNMENT) };
 
-		ctrl_.raw.flags |= NVME_CTRL_F_SGLS_SUPPORTED;
+			ctrl_.raw.flags |= NVME_CTRL_F_SGLS_SUPPORTED;
 
-		if (alignment == NVME_IDENTIFY_CTRL_SGLS_ALIGNMENT_DWORD)
-			ctrl_.raw.flags |= NVME_CTRL_F_SGLS_DWORD_ALIGNMENT;
+			if (alignment == NVME_IDENTIFY_CTRL_SGLS_ALIGNMENT_DWORD)
+				ctrl_.raw.flags |= NVME_CTRL_F_SGLS_DWORD_ALIGNMENT;
+		}
+
+		// end of nvme_init()
 	}
 
-	// end of nvme_init()
+	{
+		lba = 512;
+		// // TODO: do namespace stuff, identify, get lba. see libvfn/examples/identify.c
+		// nvme_cmd cmd{
+		// 	.identify = {
+		// 		.opcode = NVME_ADMIN_IDENTIFY,
+		// 		.cns = cns,
+		// 		.nsid = cpu_to_le32(nsid)
+		// 	}
+		// }
+	}
 
 	uint64_t cap{ mmio_read64(static_cast<char*>(ctrl_.raw.regs) + NVME_REG_CAP) };
     logging::checkCondition(cap != std::numeric_limits<uint64_t>::max());
@@ -76,6 +90,7 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 }
 
 // TODO: assert that it's page-aligned
+// make sure size >= num_blocks * lba. this prevents out of bounds writes. basically round up to the nearest lba from actual data size
 DmaBuf NvmeDriver::dmaAllocate(size_t size) {
     return DmaBuf{ __iommu_ctx(&ctrl_.raw), size }; // rvo
 }

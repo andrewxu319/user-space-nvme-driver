@@ -63,3 +63,7 @@ weird object lifetime stuff (passing `CommandHandle` around, move-only, raii wra
 defensive checks, asserts
 
 pass key pattern for friend access to specific functions
+
+vscode refactoring (variable renaming) is quite nice
+
+placement new for reinterpreting raw buffers into objects / arrays
