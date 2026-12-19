@@ -10,7 +10,7 @@ DmaBuf::DmaBuf(iommu_ctx* iommu_context, size_t size)
     // size_{ size }
 {
     // allocate 1 or more pages of dma memory to store the queue's proper contents
-    logging::check_status(iommu_get_dmabuf(iommu_context, &dma_buf_, size, 0x0));
+    logging::checkStatus(iommu_get_dmabuf(iommu_context, &dma_buf_, size, 0x0));
 
 }
 

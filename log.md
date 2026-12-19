@@ -55,3 +55,5 @@ std::expected. fine to put on hot path
 pool allocator
 std::construct_at()
 std::forward() for in-place construction
+
+weird object lifetime stuff (passing `CommandHandle` around, move-only, raii wrappers)

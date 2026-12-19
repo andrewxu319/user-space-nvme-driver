@@ -1,6 +1,6 @@
 #include "CompletionQueue.h"
 
-#include "types.h"
+#include "utils/types.h"
 
 #include <algorithm>
 
@@ -13,6 +13,8 @@ CompletionQueue::CompletionQueue(NvmeCtrl& ctrl, uint16_t qid, uint32_t depth, u
     interrupt_vector_{ interrupt_vector },
     phase_{}
 {
+    assert(1 <= qid && qid <= ctrl.get()->config.ncqa + 1);
+
     nvme_cmd cmd{ .create_cq{
         .opcode = NVME_ADMIN_CREATE_CQ,
         .prp1 = queue_.dma_buf_.get()->iova,
@@ -38,20 +40,18 @@ QueueStatus CompletionQueue::reap()
 {
     uint32_t old_head{ head_ };
 
-    const Cqe* queues_base{ static_cast<Cqe*>(queue_.dma_buf_.get()->vaddr) };
-
     while (true) { // TODO (maybe): max reap limit + return code indicating this
-        const Cqe* cqe{ queues_base + head_ };
-        if ((*reinterpret_cast<const volatile uint16_t*>(&cqe->sfp) & 0x1) != phase_) { // if different
+        const Cqe* cqe{ &queue_.entries_[head_] };
+        if ((*reinterpret_cast<const volatile uint16_t*>(&cqe->cqe_.sfp) & 0x1) != phase_) { // if different
             dma_rmb(); // load barrier
 
             // TODO: change search to start where the prev search ended
             // loop thru all sq's to find which one matches the request's sqid
             auto it{ std::find_if(sqs_.begin(), sqs_.end(), [cqe](const SubmissionQueue* sq) {
-                return sq->queue_.qid_ == cqe->sqid;
+                return sq->queue_.qid_ == cqe->cqe_.sqid;
             } ) };
             if (it != sqs_.end()) [[likely]] {
-                (*it)->complete(cqe->cid);
+                (*it)->complete(*cqe);
             }
 
             if (++head_ == queue_.depth_) [[unlikely]] {
