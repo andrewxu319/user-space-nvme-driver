@@ -9,6 +9,7 @@ struct Fuse {
 	bool compare;
 	bool write;
 };
+
 struct SglDescr {
 	Iova addr;
 	uint32_t len;
@@ -19,16 +20,56 @@ struct SglDescr {
 	uint8_t type;
 };
 
+enum class Psdt : uint8_t {
+	Prp = 0b00,
+	Sgl = 0b01,
+	SglWithMetadata = 0b10
+};
+
 class IoSqe : public Sqe {
 public:
     enum class Opcode : uint8_t;
 
+	IoSqe() = default;
+	IoSqe(
+		Opcode opcode,
+		Psdt psdt,
+		bool fuse_compare,
+		bool fuse_write,
+		uint32_t nsid,
+		uint64_t mptr,
+		Iova dptr_prp1,
+		Iova dptr_prp2,
+		uint64_t dword_10 = 0,
+		uint64_t dword_11 = 0,
+		uint64_t dword_12 = 0,
+		uint64_t dword_13 = 0,
+		uint64_t dword_14 = 0,
+		uint64_t dword_15 = 0
+	);
+	IoSqe(
+		Opcode opcode,
+		Psdt psdt,
+		bool fuse_compare,
+		bool fuse_write,
+		uint32_t nsid,
+		uint64_t mptr,
+		Iova dptr_addr,
+		uint32_t dptr_len,
+		uint8_t dptr_type,
+		uint64_t dword_10 = 0,
+		uint64_t dword_11 = 0,
+		uint64_t dword_12 = 0,
+		uint64_t dword_13 = 0,
+		uint64_t dword_14 = 0,
+		uint64_t dword_15 = 0
+	);
 	Opcode getOpcode() const;
 	void setOpcode(Opcode opcode);
 	Fuse getFuse() const;
 	void setFuse(bool compare, bool write);
-	uint32_t getNsid() const;
-	void setNsid(uint32_t nsid);
+	Psdt getPsdt() const;
+	void setPsdt(Psdt psdt);
 	uint64_t getMptr() const;
 	void setMptr(uint64_t mptr);
     SglDescr getDptrSgl() const;

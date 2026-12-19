@@ -31,9 +31,11 @@ public:
     std::pair<T*, IndexT> allocate(Args&&... args); // return value pointer & index (used as cid)
     void deallocate(T* node);
     void deallocate(IndexT node);
+    T& get(IndexT node);
+    const T& get(IndexT node) const;
+    bool isFull() const;
 
 private:
-    bool isFull() const;
     IndexT ptrToIdx(T* ptr) const; // no safety checks!
 
     std::unique_ptr<Node[]> data_;
@@ -77,6 +79,16 @@ template <TriviallyPoolable T, std::unsigned_integral IndexT>
 void PoolAllocator<T, IndexT>::deallocate(IndexT node) {
     data_[node].next = freelist_;
     freelist_ = node;
+}
+
+template <TriviallyPoolable T, std::unsigned_integral IndexT>
+T& PoolAllocator<T, IndexT>::get(IndexT node) {
+    return data_[node].value;
+}
+
+template <TriviallyPoolable T, std::unsigned_integral IndexT>
+const T& PoolAllocator<T, IndexT>::get(IndexT node) const {
+    return data_[node].value;
 }
 
 template <TriviallyPoolable T, std::unsigned_integral IndexT>

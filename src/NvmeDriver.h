@@ -7,7 +7,9 @@
 
 #include <vfn/nvme.h>
 
+#include <chrono>
 #include <cstring>
+#include <expected>
 #include <span>
 #include <string>
 #include <utility>
@@ -18,9 +20,15 @@ namespace nvme_driver
 
 class NvmeDriver {
 public:
+    enum class Error {
+        Generic, // implement later
+        Full,
+        Timeout
+    };
+
     explicit NvmeDriver(const std::string& bdf = "0000:01:00.0"); // bus, device, function
 
-    int submitCmd(int qid, bool op_write);
+    std::expected<Cqe, Error> submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
 
     enum Opcode : uint8_t{
         Flush = 0x00,
@@ -30,9 +38,10 @@ public:
 
 private:
     NvmeCtrl ctrl_;
-    std::vector<CompletionQueue> cqs_;
-    std::vector<SubmissionQueue> sqs_;
-    int curr_qid_;
+    static constexpr size_t max_queue_pairs{ 64 };
+    std::array<std::optional<CompletionQueue>, max_queue_pairs> cqs_; // vector of queues causes move/copy on reallocation. also this makes sure we can do random deletion. indices are qid's
+    std::array<std::optional<SubmissionQueue>, max_queue_pairs> sqs_;
+    Qid curr_qid_;
     uint8_t doorbell_stride_;
 };
 

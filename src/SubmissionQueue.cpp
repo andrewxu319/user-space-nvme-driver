@@ -1,19 +1,23 @@
 #include "SubmissionQueue.h"
 
-#include "types.h"
+#include "utils/types.h"
 
 #include <cstring>
 
 namespace nvme_driver
 {
 
-SubmissionQueue::SubmissionQueue(NvmeCtrl &ctrl, uint16_t qid, uint32_t depth, uint8_t doorbell_stride, uint16_t cqid)
+SubmissionQueue::SubmissionQueue(NvmeCtrl &ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, uint16_t cqid)
     : queue_{ ctrl, qid, depth, doorbell_stride },
-    in_flight_{ depth },
+    cqid_{ cqid },
+    in_flight_{ depth - 1 },
     tail_{},
     published_tail_{ depth - 1 },
-    cqid_{ cqid }
+    depth_{ depth },
+    occupancy_{}
 {
+    assert(1 <= qid && qid <= ctrl.get()->config.nsqa + 1);
+
     nvme_cmd cmd{ .create_sq{
         .opcode = NVME_ADMIN_CREATE_SQ,
         .prp1 = queue_.dma_buf_.get()->iova,
@@ -35,21 +39,28 @@ SubmissionQueue::~SubmissionQueue() {
     queue_.ctrl_.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
 }
 
-QueueStatus SubmissionQueue::post(IoSqe& sqe) {
-    auto [cmd, cid]{ in_flight_.allocate() };
-    if (!cmd) {
-        return QueueStatus::Full;
+std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe) {
+    if (occupancy_ >= depth_ - 1) {
+        return std::unexpected(QueueStatus::Full);
+    }
+    auto [req, cid]{ in_flight_.allocate() };
+    if (!req) {
+        return std::unexpected(QueueStatus::Full);
     }
 
-    sqe.sqe_.cid = cid;
+    occupancy_++;
 
-    std::memcpy(static_cast<Sqe*>(queue_.dma_buf_.get()->vaddr) + tail_, &sqe.sqe_, sizeof(Sqe));
+    req->sqe = sqe;
+    req->sqe.setCid(cid);
+    req->state = Request::State::InFlight;
+
+    queue_.entries_[tail_] = req->sqe;
 
     if (++tail_ == queue_.depth_) [[unlikely]] {
         tail_ = 0;
     }
 
-    return QueueStatus::Success;
+    return RequestHandle{ *req };
 }
 
 QueueStatus SubmissionQueue::ringDoorbell() {
@@ -65,8 +76,25 @@ QueueStatus SubmissionQueue::ringDoorbell() {
     return QueueStatus::Success;
 }
 
-void SubmissionQueue::complete(uint16_t cid) {
-    in_flight_.deallocate(cid);
+void SubmissionQueue::deallocate(Request& req) {
+    assert(req.state == Request::State::Pending || req.state == Request::State::Callback);
+    req.state = Request::State::Free;
+    in_flight_.deallocate(req.cqe.cqe_.cid);
+}
+
+void SubmissionQueue::complete(const Cqe& cqe) {
+    uint16_t cid{ cqe.cqe_.cid };
+    Request& req{ in_flight_.get(cid) };
+    
+    
+    if (req.state == Request::State::Orphan) {
+        in_flight_.deallocate(cid);
+        return;
+    }
+
+    assert(req.state == Request::State::InFlight);
+    req.state = Request::State::Callback;
+    req.cqe = cqe;
 }
 
 }

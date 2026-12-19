@@ -1,8 +1,9 @@
 #include "NvmeDriver.h"
 
-#include "types.h"
+#include "IoSqe.h"
 #include "utils/logging.h"
 #include "utils/sys.h"
+#include "utils/types.h"
 
 #include <algorithm>
 #include <numeric>
@@ -14,6 +15,8 @@ namespace nvme_driver
 // parts of this is a c++ rewrite of nvme_init()
 NvmeDriver::NvmeDriver(const std::string& bdf)
     : ctrl_{ bdf },
+	cqs_{},
+	sqs_{},
     curr_qid_{ 0 }
 {
     static_assert(std::endian::native == std::endian::little);
@@ -22,11 +25,11 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 	
 	iommu_ctx* context{ __iommu_ctx(ctrl_.get()) };
 
-	logging::check_status(nvme_reset(ctrl_.get()));
+	logging::checkStatus(nvme_reset(ctrl_.get()));
 
-	logging::check_status(nvme_configure_adminq(ctrl_.get(), 0x0));
+	logging::checkStatus(nvme_configure_adminq(ctrl_.get(), 0x0));
 
-	logging::check_status(nvme_enable(ctrl_.get()));
+	logging::checkStatus(nvme_enable(ctrl_.get()));
 
 	// stop early if device is an nvme administrative controller (no io queues)
 	if (ctrl_.get()->flags & NVME_CTRL_F_ADMINISTRATIVE)
@@ -38,18 +41,18 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 	cmd.features.fid = NVME_FEAT_FID_NUM_QUEUES;
 	cmd.features.cdw11 = NVME_FIELD_SET(ctrl_.get()->opts.nsqr, FEAT_NRQS_NSQR) | NVME_FIELD_SET(ctrl_.get()->opts.ncqr, FEAT_NRQS_NCQR);
 	struct nvme_cqe cqe;
-	logging::check_status(nvme_admin(ctrl_.get(), &cmd, NULL, 0, &cqe));
+	logging::checkStatus(nvme_admin(ctrl_.get(), &cmd, NULL, 0, &cqe));
 
 	ctrl_.get()->config.nsqa = std::min(ctrl_.get()->opts.nsqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NSQR))); // num sq's allocated & requested
 	ctrl_.get()->config.ncqa = std::min(ctrl_.get()->opts.ncqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NCQR))); // num cq's allocated & requested
 
-	logging::check_status(iommu_get_dmabuf(context, &buffer, NVME_IDENTIFY_DATA_SIZE, IOMMU_MAP_EPHEMERAL));
+	logging::checkStatus(iommu_get_dmabuf(context, &buffer, NVME_IDENTIFY_DATA_SIZE, IOMMU_MAP_EPHEMERAL));
 
 	cmd.identify = (struct nvme_cmd_identify) {
 		.opcode = NVME_ADMIN_IDENTIFY,
 		.cns = NVME_IDENTIFY_CNS_CTRL,
 	};
-	logging::check_status(nvme_admin(ctrl_.get(), &cmd, buffer.vaddr, buffer.len, NULL));
+	logging::checkStatus(nvme_admin(ctrl_.get(), &cmd, buffer.vaddr, buffer.len, NULL));
 
 	uint32_t sgls;
 	std::memcpy(&sgls, static_cast<std::byte*>(buffer.vaddr) + NVME_IDENTIFY_CTRL_SGLS, sizeof(sgls));
@@ -65,15 +68,33 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 	// end of nvme_init()
 
 	uint64_t cap{ mmio_read64(static_cast<char*>(ctrl_.get()->regs) + NVME_REG_CAP) };
-    logging::check_condition(cap != std::numeric_limits<uint64_t>::max());
+    logging::checkCondition(cap != std::numeric_limits<uint64_t>::max());
 	doorbell_stride_ = NVME_FIELD_GET(cap, CAP_DSTRD);
 
-	CompletionQueue cq{ ctrl_, 0, 32, doorbell_stride_ };
-	SubmissionQueue sq{ ctrl_, 1, 32, doorbell_stride_, 0 };
+	cqs_[0].emplace(ctrl_, 0, 32, doorbell_stride_);
+	sqs_[0].emplace(ctrl_, 1, 32, doorbell_stride_, 0);
 }
 
-int NvmeDriver::submitCmd(int qid, bool op_write) {
-	return 0;
+std::expected<Cqe, NvmeDriver::Error> NvmeDriver::submitIoCmdSync(const IoSqe &cmd, Qid sqid, std::chrono::steady_clock::time_point deadline) {
+	SubmissionQueue& sq{ *sqs_[sqid] };
+    auto req_handle_expected{ sq.post(cmd) };
+	if (!req_handle_expected) {
+		logging::debugLog("Command submission failed with status code %d\n", static_cast<int>(req_handle_expected.error()));
+		return std::unexpected(Error::Generic);
+	}
+	sq.ringDoorbell();
+
+	CompletionQueue& cq{ *cqs_[sq.cqid_] };
+	const Request& req{ *req_handle_expected->req_ };
+	
+	while (req.state != Request::State::Callback) [[unlikely]] {
+		if (std::chrono::steady_clock::now() >= deadline) [[unlikely]] {
+			req_handle_expected->req_->state = Request::State::Orphan;
+			return std::unexpected(Error::Timeout);
+		}
+	}
+
+	return req.cqe;
 }
 
 }

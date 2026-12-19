@@ -8,7 +8,7 @@ namespace nvme_driver
 NvmeCtrl::NvmeCtrl(const std::string& bdf)
     : ctrl_{}
 {
-    logging::check_status(nvme_ctrl_init(&ctrl_, bdf.c_str(), nullptr));
+    logging::checkStatus(nvme_ctrl_init(&ctrl_, bdf.c_str(), nullptr));
 }
 
 NvmeCtrl::~NvmeCtrl()
@@ -27,7 +27,7 @@ const nvme_ctrl *NvmeCtrl::get() const noexcept
 }
 
 void NvmeCtrl::sendAdminCommand(nvme_cmd& cmd) {
-    logging::check_status(nvme_sync(&ctrl_, ctrl_.adminq.sq, &cmd, NULL, 0, NULL));
+    logging::checkStatus(nvme_sync(&ctrl_, ctrl_.adminq.sq, &cmd, NULL, 0, NULL));
 }
 
 }
