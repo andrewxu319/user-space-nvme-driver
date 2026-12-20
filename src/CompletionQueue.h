@@ -39,6 +39,9 @@ private:
     uint32_t head_;
     std::optional<uint16_t> interrupt_vector_;
     uint8_t phase_;
+#ifndef NDEBUG
+    bool reaping_; // prevent reentrant calls to reap()
+#endif
 };
 
 }

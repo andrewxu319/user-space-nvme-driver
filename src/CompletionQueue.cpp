@@ -13,6 +13,9 @@ CompletionQueue::CompletionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_
     head_{},
     interrupt_vector_{ interrupt_vector },
     phase_{}
+#ifndef NDEBUG
+    , reaping_{}
+#endif
 {
     assert(1 <= qid && qid <= ctrl.raw.config.ncqa + 1);
 
@@ -48,6 +51,12 @@ void CompletionQueue::removeSq(Qid qid, PassKey) {
 }
 
 uint32_t CompletionQueue::reap(uint32_t limit) {
+#ifndef NDEBUG
+    // prevent reentrant calls
+    if (reaping_) return 0;
+    reaping_ = true;
+#endif
+
     uint32_t reaped{}; // how many entries were reaped
     uint32_t old_head{ head_ };
 
@@ -74,6 +83,11 @@ uint32_t CompletionQueue::reap(uint32_t limit) {
 
     mb();
     *queue.doorbell = head_;
+
+#ifndef NDEBUG
+    if (reaping_) return 0;
+    reaping_ = false;
+#endif
 
     return reaped;
 }
