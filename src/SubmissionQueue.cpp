@@ -19,7 +19,7 @@ SubmissionQueue::SubmissionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_
     depth_{ depth },
     occupancy_{}
 {
-    assert(1 <= qid && qid <= ctrl.raw.config.nsqa + 1);
+    assert(1 <= qid && qid <= ctrl.getQueueConfig().nsqa);
 
     nvme_cmd cmd{ .create_sq{
         .opcode = NVME_ADMIN_CREATE_SQ,

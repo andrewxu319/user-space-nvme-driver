@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstring>
 #include <memory>
+#include <new>
 
 namespace nvme_driver
 {
@@ -20,7 +21,7 @@ template <typename T>
 concept QueueEntry = std::same_as<T, IoSqe> || std::same_as<T, Cqe>;
 
 template <QueueEntry T>
-class Queue {
+class alignas(std::hardware_destructive_interference_size) Queue { // prevent false sharing between different queues
 public:
     Queue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride);
 
@@ -35,15 +36,15 @@ public:
 
 template <QueueEntry T>
 Queue<T>::Queue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride)
-    : dma_buf{ __iommu_ctx(&ctrl.raw), depth * sizeof(T) }, // allocate 1 or more pages of dma memory to store the queue's proper contents
+    : dma_buf{ ctrl.getIommuCtx(), depth * sizeof(T) }, // allocate 1 or more pages of dma memory to store the queue's proper contents
     entries{ static_cast<T*>(dma_buf.raw.vaddr) },
     ctrl{ ctrl },
     depth{ depth },
-    doorbell{ reinterpret_cast<volatile uint32_t*>(static_cast<std::byte*>(ctrl.raw.doorbells) + (2 * qid + std::same_as<T, Cqe>) * (4 << doorbell_stride)) },
+    doorbell{ reinterpret_cast<volatile uint32_t*>(ctrl.getDoorbells() + (2 * qid + std::same_as<T, Cqe>) * (4 << doorbell_stride)) },
     qid{ qid },
     doorbell_stride{ doorbell_stride }
 {
-    assert(depth <= ctrl.raw.config.mqes + 1);
+    assert(depth <= ctrl.getQueueConfig().mqes + 1); // mqes is 0-based
     assert(depth > 1);
 
     // ideally do entries{ std::start_lifetime_as_array<T>(dma_buf_.raw->vaddr, depth) }, but my compiler doesn't have it yet

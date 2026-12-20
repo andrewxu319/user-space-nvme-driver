@@ -12,6 +12,7 @@
 #include <cstring>
 #include <expected>
 #include <limits>
+#include <mutex>
 #include <span>
 #include <string>
 #include <utility>
@@ -50,9 +51,10 @@ public:
     size_t device_page_size; // bytes
 
 private:
-    NvmeCtrl ctrl_;
+    NvmeCtrl ctrl_; // must be freed after cqs_ and sqs_
     std::array<std::optional<CompletionQueue>, config::max_num_queues> cqs_; // vector of queues causes move/copy on reallocation. also this makes sure we can do random deletion. indices are qid's
     std::array<std::optional<SubmissionQueue>, config::max_num_queues> sqs_; // DO NOT USE SLOT 0 (reserved for admin queue)
+    std::mutex queues_state_mutex_; // protects cqs_ & sqs_ during queue creation/deletion, and curr_cqid_ & curr_sqid_
     Qid curr_cqid_; // currently assume no queue removals. with removals, loop through cqs_ and sqs_ to find a free one
     Qid curr_sqid_; // currently assume no queue removals. with removals, loop through cqs_ and sqs_ to find a free one
     uint8_t doorbell_stride_;

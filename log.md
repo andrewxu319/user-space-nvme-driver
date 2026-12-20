@@ -5,6 +5,12 @@ multiple ways to send commands
 - callback function, `Request` freed by driver
 - coroutine (implement a small coroutine interface in driver)
 
+threading models
+- basic---compute & io in same thread
+- 1:1---1 compute & 1 io thread
+- N:1---many compute threads & 1 io thread
+implement threading layer for 1:1 and N:1
+
 ## vmware vm
 ssh
 ```
