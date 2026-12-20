@@ -40,7 +40,8 @@ int main(int argc, char* argv[]) {
     // RUN_TEST(testWriteReadOneBlock);
     // RUN_TEST(testWriteReadMultiPage);
     // RUN_TEST(testAsync);
-    RUN_TEST(testSqFull);
+    // RUN_TEST(testSqFull);
+    RUN_TEST(testOrphan);
     
     std::println("Passed: {}", passed);
     std::println("Failed: {}", failed);
