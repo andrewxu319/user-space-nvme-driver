@@ -121,31 +121,45 @@ Qid NvmeDriver::addSq(uint32_t depth, Qid cqid) {
 // make sure size >= num_blocks * lba. this prevents out of bounds writes. basically round up to the nearest lba from actual data size
 DmaBuf NvmeDriver::dmaAllocate(size_t size) {
     return DmaBuf{ __iommu_ctx(&ctrl_.raw), size }; // rvo
-}
+} 
 
-std::expected<Cqe, NvmeDriver::Error> NvmeDriver::submitIoCmdSync(const IoSqe &cmd, Qid sqid, std::chrono::steady_clock::time_point deadline) {
+std::expected<Cqe, NvmeDriver::Status> NvmeDriver::submitIoCmdSync(const IoSqe &cmd, Qid sqid, std::chrono::steady_clock::time_point deadline) {
 	assert(sqid > 0);
 
 	SubmissionQueue& sq{ *sqs_[sqid] };
     auto req_handle_expected{ sq.post(cmd) };
 	if (!req_handle_expected) {
 		logging::debugLog("Command submission failed with status code %d\n", static_cast<int>(req_handle_expected.error()));
-		return std::unexpected(Error::Generic);
+		return std::unexpected(Status::GenericError );
 	}
 	sq.ringDoorbell();
 
 	CompletionQueue& cq{ *cqs_[sq.cq.queue.qid] }; // go thru cqs_ to get a non-const reference
-	const Request& req{ *req_handle_expected->req };
+	Request& req{ *req_handle_expected->req };
 	
 	while (req.state != Request::State::Callback) [[unlikely]] {
 		cq.reap();
 		if (std::chrono::steady_clock::now() >= deadline) [[unlikely]] {
-			req_handle_expected->req->state = Request::State::Orphan;
-			return std::unexpected(Error::Timeout);
+			req.state = Request::State::Orphan;
+			return std::unexpected(Status::Timeout);
 		}
 	}
 
 	return req.cqe;
+}
+
+std::expected<RequestHandle, NvmeDriver::Status> NvmeDriver::submitIoCmdAsync(const IoSqe &cmd, Callback callback, Qid sqid) {
+	assert(sqid > 0);
+
+	SubmissionQueue& sq{ *sqs_[sqid] };
+    auto req_handle_expected{ sq.post(cmd) };
+	if (!req_handle_expected) {
+		logging::debugLog("Command submission failed with status code %d\n", static_cast<int>(req_handle_expected.error()));
+		return std::unexpected(Status::GenericError);
+	}
+	sq.ringDoorbell();
+
+	return std::move(*req_handle_expected);
 }
 
 }

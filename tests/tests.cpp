@@ -12,6 +12,7 @@
 #include <print>
 #include <ranges>
 #include <span>
+#include <thread>
 
 namespace nvme_driver::testing
 {
@@ -206,6 +207,92 @@ bool testWriteReadMultiPage(const std::string& bdf) {
     const Cqe& rd_cqe{ *rd_cqe_expected };
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(rd_cqe);
+
+    return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+}
+
+bool testAsync(const std::string& bdf) {
+    NvmeDriver driver{ bdf };
+    Qid cqid{ driver.addCq(32) };
+    Qid sqid{ driver.addSq(32, cqid) };
+
+    size_t lba{ driver.lba };
+    uint16_t num_blocks{ 1 };
+    // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
+    size_t arr_size_bytes{ num_blocks * lba };
+    size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
+    DmaBuf wr_buf{ driver.dmaAllocate(arr_size_bytes) };
+    DmaBuf rd_buf{ driver.dmaAllocate(arr_size_bytes) };
+
+    uint32_t* wr_arr{ static_cast<uint32_t*>(wr_buf.raw.vaddr) };
+    std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
+
+    uint32_t* rd_arr{static_cast<uint32_t*>(rd_buf.raw.vaddr) };
+    std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
+
+    // send write request
+    static constexpr std::string_view wr_ctx{ "Write command callback context successfully interpreted" };
+    constexpr auto wr_callback_lambda{
+        [&](const std::string_view* ctx, const Request& req) noexcept {
+            const Cqe& cqe{ req.cqe };
+            logging::checkCondition(cqe.getStatus().sc == Cqe::StatusCode::Success);
+            logging::checkCondition(ctx->length() == wr_ctx.length());
+            // logging::printCqe(cqe);
+            std::println("{}", *ctx);
+        }
+    };
+    Callback wr_callback{ Callback::make<wr_callback_lambda, const std::string_view>(&wr_ctx) };
+    auto wr_status{ driver.submitIoCmdAsync({
+        IoSqe::Opcode::Write,
+        Sqe::Psdt::Prp,
+        false,
+        false,
+        1,
+        0,
+        wr_buf.raw.iova,
+        0,
+        1000, // slba lower 32 bits: "starting lba". arbitrary block number
+        0, // slba upper 32 bits
+        (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
+        0,
+        0,
+        0
+    }, wr_callback, sqid) };
+    logging::checkCondition(wr_status.has_value());
+
+    // send read request
+    static constexpr std::string_view rd_ctx{ "Read command callback context successfully interpreted" };
+    constexpr auto rd_callback_lambda{
+        [&](const std::string_view* ctx, const Request& req) noexcept {
+            const Cqe& cqe{ req.cqe };
+            logging::checkCondition(cqe.getStatus().sc == Cqe::StatusCode::Success);
+            logging::checkCondition(ctx->length() == rd_ctx.length());
+            // logging::printCqe(cqe);
+            std::println("{}", *ctx);
+        }
+    };
+    Callback rd_callback{ Callback::make<rd_callback_lambda, const std::string_view>(&rd_ctx) };
+    auto rd_status{ driver.submitIoCmdAsync({
+        IoSqe::Opcode::Read,
+        Sqe::Psdt::Prp,
+        false,
+        false,
+        1,
+        0,
+        rd_buf.raw.iova,
+        0,
+        1000, // slba lower 32 bits: "starting lba". arbitrary block number
+        0, // slba upper 32 bits
+        static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+        0,
+        0,
+        0
+    }, rd_callback, sqid) };
+    logging::checkCondition(rd_status.has_value());
+
+    std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for commands to complete
+
+    // TODO: REAP
 
     return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
 }

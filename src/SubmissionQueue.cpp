@@ -43,7 +43,7 @@ SubmissionQueue::~SubmissionQueue() {
     queue.ctrl.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
 }
 
-std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe) {
+std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe, Callback callback) {
     if (occupancy_ >= depth_ - 1) {
         return std::unexpected(QueueStatus::Full);
     }
@@ -56,6 +56,7 @@ std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe
 
     req->sqe = sqe;
     req->sqe.setCid(cid);
+    req->callback = callback;
     req->sq = this;
     req->state = Request::State::InFlight;
 
@@ -90,16 +91,17 @@ void SubmissionQueue::deallocate(Request& req) {
 void SubmissionQueue::complete(const Cqe& cqe) {
     uint16_t cid{ cqe.raw.cid };
     Request& req{ in_flight_.get(cid) };
-    
-    
+
     if (req.state == Request::State::Orphan) {
         in_flight_.deallocate(cid);
         return;
     }
 
     assert(req.state == Request::State::InFlight);
-    req.state = Request::State::Callback;
     req.cqe = cqe;
+    req.state = Request::State::Callback;
+
+    req.callback(req);
 }
 
 }

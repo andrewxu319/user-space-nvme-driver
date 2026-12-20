@@ -1,3 +1,10 @@
+## planning
+multiple ways to send commands
+- synchronous: `submitIoCmdSync()`
+- callback function, `Request` freed by caller
+- callback function, `Request` freed by driver
+- coroutine (implement a small coroutine interface in driver)
+
 ## vmware vm
 ssh
 ```
@@ -67,3 +74,5 @@ pass key pattern for friend access to specific functions
 vscode refactoring (variable renaming) is quite nice
 
 placement new for reinterpreting raw buffers into objects / arrays
+
+having as many compile time & debug time checks as possible

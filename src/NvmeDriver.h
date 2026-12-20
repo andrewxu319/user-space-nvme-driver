@@ -20,8 +20,9 @@ namespace nvme_driver
 
 class NvmeDriver {
 public:
-    enum class Error {
-        Generic, // implement later
+    enum class Status {
+        Success,
+        GenericError, // implement later
         Full,
         Timeout
     };
@@ -33,7 +34,8 @@ public:
 
     DmaBuf dmaAllocate(size_t size);
 
-    std::expected<Cqe, Error> submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
+    std::expected<Cqe, Status> submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
+    std::expected<RequestHandle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback, Qid sqid); // maybe add deadlines later, but don't see a need now (ane might be too complex)
 
     enum Opcode : uint8_t{
         Flush = 0x00,
