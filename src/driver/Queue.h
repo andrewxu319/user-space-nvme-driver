@@ -1,9 +1,9 @@
 #pragma once
 
-#include "Cqe.h"
-#include "DmaBuf.h"
-#include "IoSqe.h"
-#include "NvmeCtrl.h"
+#include "driver/Cqe.h"
+#include "driver/DmaBuf.h"
+#include "driver/IoSqe.h"
+#include "driver/NvmeCtrl.h"
 #include "utils/types.h"
 
 #include <vfn/nvme.h>

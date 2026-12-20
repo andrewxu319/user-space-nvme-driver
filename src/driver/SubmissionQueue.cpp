@@ -1,6 +1,6 @@
 #include "SubmissionQueue.h"
 
-#include "CompletionQueue.h"
+#include "driver/CompletionQueue.h"
 #include "utils/logging.h"
 #include "utils/types.h"
 

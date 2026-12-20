@@ -1,9 +1,9 @@
 #include "tests.h"
 
-#include "CompletionQueue.h"
-#include "DmaBuf.h"
-#include "NvmeDriver.h"
-#include "SubmissionQueue.h"
+#include "driver/CompletionQueue.h"
+#include "driver/DmaBuf.h"
+#include "driver/NvmeDriver.h"
+#include "driver/SubmissionQueue.h"
 #include "utils/logging.h"
 
 #include <algorithm>

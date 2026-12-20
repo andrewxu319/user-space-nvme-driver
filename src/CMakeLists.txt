@@ -1,17 +1,9 @@
-add_library(nvme_driver
-    CompletionQueue.cpp
-    Cqe.cpp
-    DmaBuf.cpp
-    IoSqe.cpp
-    NvmeDriver.cpp
-    NvmeCtrl.cpp
-    RequestHandle.cpp
-    Sqe.cpp
-    SubmissionQueue.cpp
-)
+add_library(nvme_driver)
 
 target_include_directories(nvme_driver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}) # make src/ a default include directory
 
-target_link_libraries(nvme_driver PRIVATE PkgConfig::libvfn)
+target_link_libraries(nvme_driver PUBLIC PkgConfig::libvfn)
 
-add_subdirectory(data_structures utils)
+add_subdirectory(data_structures)
+add_subdirectory(driver)
+add_subdirectory(utils)
