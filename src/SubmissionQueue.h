@@ -21,7 +21,7 @@ public:
     SubmissionQueue& operator=(const SubmissionQueue& other) = delete;
     SubmissionQueue& operator=(SubmissionQueue&& other) noexcept = delete;
 
-    std::expected<RequestHandle, QueueStatus> post(const IoSqe& sqe); // push to queue, but dont notify controller yet
+    std::expected<RequestHandle, QueueStatus> post(const IoSqe& sqe, Callback callback = {}); // push to queue, but dont notify controller yet
     QueueStatus ringDoorbell();
     void deallocate(Request& req);
     void complete(const Cqe& cqe);

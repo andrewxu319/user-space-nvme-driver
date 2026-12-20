@@ -28,7 +28,11 @@ RequestHandle& RequestHandle::operator=(RequestHandle&& other) noexcept {
 
 RequestHandle::~RequestHandle() {
     if (req) {
-        if (req->state != Request::State::Orphan) {
+        if (req->state == Request::State::InFlight) {
+            // let Sq::complete() deallocate. deadlines will be implemented similarly for async (don't run the callback / make it nop)
+            req->state = Request::State::Orphan;
+            req->callback = Callback::nop;
+        } else {
             req->sq->deallocate(*req);
         }
         req = nullptr;

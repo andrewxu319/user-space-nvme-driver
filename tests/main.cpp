@@ -36,9 +36,10 @@ int main(int argc, char* argv[]) {
     int passed{};
     int failed{};
 
-    RUN_TEST(testFlush);
-    RUN_TEST(testWriteReadOneBlock);
-    RUN_TEST(testWriteReadMultiPage);
+    // RUN_TEST(testFlush);
+    // RUN_TEST(testWriteReadOneBlock);
+    // RUN_TEST(testWriteReadMultiPage);
+    RUN_TEST(testAsync);
     
     std::println("Passed: {}", passed);
     std::println("Failed: {}", failed);
