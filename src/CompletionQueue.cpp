@@ -17,7 +17,7 @@ CompletionQueue::CompletionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_
     , reaping_{}
 #endif
 {
-    assert(1 <= qid && qid <= ctrl.raw.config.ncqa + 1);
+    assert(1 <= qid && qid <= ctrl.getQueueConfig().ncqa + 1);
 
     nvme_cmd cmd{ .create_cq{
         .opcode = NVME_ADMIN_CREATE_CQ,

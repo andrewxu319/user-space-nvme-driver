@@ -4,6 +4,7 @@
 
 #include <vfn/nvme.h>
 
+#include <mutex>
 #include <string>
 
 namespace nvme_driver
@@ -19,8 +20,14 @@ public:
     NvmeCtrl& operator=(NvmeCtrl&& other) = delete;
 
     void sendAdminCommand(nvme_cmd& cmd);
+    const std::byte* readReg(uint32_t offset) const;
+    iommu_ctx* getIommuCtx() const;
+    const decltype(nvme_ctrl::config)& getQueueConfig() const; // unnamed struct
+    std::byte* getDoorbells() const;
 
-    nvme_ctrl raw;
+private:
+    nvme_ctrl raw_;
+    std::mutex admin_queue_mutex_;
 };
 
 }
