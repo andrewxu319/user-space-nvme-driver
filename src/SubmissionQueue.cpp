@@ -108,8 +108,16 @@ void SubmissionQueue::complete(const Cqe& cqe) {
     assert(req.state == Request::State::InFlight);
     req.cqe = cqe;
     req.state = Request::State::Callback;
-
+    
     req.callback(req);
+
+    // this check is needed in multithreaded scenarios. request gets orphaned during the callback
+    if (req.state == Request::State::Orphan) {   
+        in_flight_.deallocate(cid);
+        return;
+    }
+
+    req.state = Request::State::Zombie;
 }
 
 }
