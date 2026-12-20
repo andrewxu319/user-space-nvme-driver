@@ -300,6 +300,7 @@ bool testAsync(const std::string& bdf) {
     return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
 }
 
+// give the queues very small depths and write more than they can handle. when the queues are full, they should drop reject any new commands
 bool testSqFull(const std::string &bdf) {
     NvmeDriver driver{ bdf };
     constexpr uint32_t depth{ 4 };
@@ -322,20 +323,25 @@ bool testSqFull(const std::string &bdf) {
     constexpr int attempts{ 30 };
     std::vector<std::optional<RequestHandle>> req_handles{}; // this solves the problem of each RequestHandle going out of scope at the end of its loop iteration. move them into a persistent owning array
     req_handles.reserve(depth - 1);
-    std::array<int, attempts> indices{}; // same lifetim4e issue but for i
-    std::ranges::iota(indices, 0);
+    std::array<int, attempts> output{}; // same lifetime issue but for i. set to -1 if the attempt succeeds
+    std::ranges::iota(output, 0);
+    std::array<int, attempts> expected{ output };
+    expected[0] = -1;
+    expected[1] = -1;
+    expected[2] = -1;
     for (int i{}; i < attempts; i++) {
         // send read request
         constexpr auto rd_callback_lambda{
-            [](const int* ctx, const Request& req) noexcept {
+            [](int* ctx, const Request& req) noexcept {
                 const Cqe& cqe{ req.cqe };
                 logging::checkCondition(cqe.getStatus().sc == Cqe::StatusCode::Success);
                 // logging::printCqe(cqe);
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                std::println("Attempted {} succeeded", *ctx);
+                std::println("Request {} successfully completed", *ctx);
+                *ctx = -1;
             }
         };
-        Callback rd_callback{ Callback::make<rd_callback_lambda, const int>(&indices[i]) }; // ctx is the attempt #
+        Callback rd_callback{ Callback::make<rd_callback_lambda, int>(&output[i]) }; // ctx is the attempt #
         auto rd_req_handle_expected{ driver.submitIoCmdAsync({
             IoSqe::Opcode::Read,
             Sqe::Psdt::Prp,
@@ -369,7 +375,80 @@ bool testSqFull(const std::string &bdf) {
 
     std::println("{} commands successfully post ({} expected), {} failures from full SQ ({} expected)", success_count, depth - 1, failure_count, attempts - depth + 1);
 
-    return (success_count == depth - 1) && (failure_count == attempts - depth + 1);
+    return (success_count == depth - 1) && (failure_count == attempts - depth + 1) && (output == expected);
+}
+
+// similar to testSqFull, but the first 3 requests get orphaned (RequestHandle's go out of scope before requests are complete). we should usually see no successfully completed requests (depending on timing technically), because all subsequent requests would have been rejected due to a full sq, and later when the requests get completed, their callbacks don't execute since they are orphaned. the first 3 requests did execute though in terms of disk operation. if this was a write operation, the write would have succeeded with no callback (which is expected)
+bool testOrphan(const std::string &bdf) {
+    NvmeDriver driver{ bdf };
+    constexpr uint32_t depth{ 4 };
+    Qid cqid{ driver.addCq(depth) };
+    Qid sqid{ driver.addSq(depth, cqid) };
+
+    size_t lba{ driver.lba };
+    uint16_t num_blocks{ 1 };
+    // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
+    size_t arr_size_bytes{ num_blocks * lba };
+    size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
+    DmaBuf rd_buf{ driver.dmaAllocate(arr_size_bytes) };
+
+    uint32_t* rd_arr{static_cast<uint32_t*>(rd_buf.raw.vaddr) };
+    std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
+
+    int success_count{};
+    int failure_count{};
+
+    constexpr int attempts{ 30 };
+    std::vector<std::optional<RequestHandle>> req_handles{}; // this solves the problem of each RequestHandle going out of scope at the end of its loop iteration. move them into a persistent owning array
+    req_handles.reserve(depth - 1);
+    std::array<int, attempts> output{}; // same lifetime issue but for i. set to -1 if the attempt succeeds
+    std::ranges::iota(output, 0);
+    std::array<int, attempts> expected{ output }; // no callback should run, so output shouldn't be mutated
+    for (int i{}; i < attempts; i++) {
+        // send read request
+        constexpr auto rd_callback_lambda{
+            [](int* ctx, const Request& req) noexcept {
+                const Cqe& cqe{ req.cqe };
+                logging::checkCondition(cqe.getStatus().sc == Cqe::StatusCode::Success);
+                // logging::printCqe(cqe);
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                std::println("Request {} successfully completed", *ctx);
+                *ctx = -1;
+            }
+        };
+        Callback rd_callback{ Callback::make<rd_callback_lambda, int>(&output[i]) }; // ctx is the attempt #
+        auto rd_req_handle_expected{ driver.submitIoCmdAsync({
+            IoSqe::Opcode::Read,
+            Sqe::Psdt::Prp,
+            false,
+            false,
+            1,
+            0,
+            rd_buf.raw.iova,
+            0,
+            1000, // slba lower 32 bits: "starting lba". arbitrary block number
+            0, // slba upper 32 bits
+            static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+            0,
+            0,
+            0
+        }, rd_callback, sqid) };
+
+        if (rd_req_handle_expected.has_value()) {
+            // orphan the first depth - 1 requests. make them go out of scope at the end of loop iteration
+            if (i >= depth - 1) {
+                req_handles.push_back(std::move(*rd_req_handle_expected));
+            }
+        } else {
+            logging::checkCondition(rd_req_handle_expected.error() == NvmeDriver::Status::Full);
+        }
+    }
+
+    std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for commands to complete
+
+    driver.poll(cqid);
+
+    return output == expected;
 }
 
 }
