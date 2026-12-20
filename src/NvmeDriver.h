@@ -4,12 +4,14 @@
 
 #include "CompletionQueue.h"
 #include "SubmissionQueue.h"
+#include "utils/config.h"
 
 #include <vfn/nvme.h>
 
 #include <chrono>
 #include <cstring>
 #include <expected>
+#include <limits>
 #include <span>
 #include <string>
 #include <utility>
@@ -36,6 +38,7 @@ public:
 
     std::expected<Cqe, Status> submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
     std::expected<RequestHandle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback, Qid sqid); // maybe add deadlines later, but don't see a need now (ane might be too complex)
+    uint32_t poll(Qid cqid, uint32_t limit = std::numeric_limits<uint32_t>::max());
 
     enum Opcode : uint8_t{
         Flush = 0x00,
@@ -48,9 +51,8 @@ public:
 
 private:
     NvmeCtrl ctrl_;
-    static constexpr size_t max_queue_pairs{ 64 };
-    std::array<std::optional<CompletionQueue>, max_queue_pairs> cqs_; // vector of queues causes move/copy on reallocation. also this makes sure we can do random deletion. indices are qid's
-    std::array<std::optional<SubmissionQueue>, max_queue_pairs> sqs_; // DO NOT USE SLOT 0 (reserved for admin queue)
+    std::array<std::optional<CompletionQueue>, config::max_num_queues> cqs_; // vector of queues causes move/copy on reallocation. also this makes sure we can do random deletion. indices are qid's
+    std::array<std::optional<SubmissionQueue>, config::max_num_queues> sqs_; // DO NOT USE SLOT 0 (reserved for admin queue)
     Qid curr_cqid_; // currently assume no queue removals. with removals, loop through cqs_ and sqs_ to find a free one
     Qid curr_sqid_; // currently assume no queue removals. with removals, loop through cqs_ and sqs_ to find a free one
     uint8_t doorbell_stride_;

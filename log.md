@@ -37,6 +37,12 @@ run
 
 setup sudo ssh
 
+on boot, bind qemu nvme to vfio-pci (the following makes it do that automatically on boot)
+```
+sudo apt install driverctl
+sudo driverctl set-override 0000:00:03.0 vfio-pci
+```
+
 ## libvfn
 ### building
 ```

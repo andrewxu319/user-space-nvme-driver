@@ -2,7 +2,10 @@
 
 #include "Queue.h"
 #include "SubmissionQueue.h"
+#include "utils/config.h"
 
+#include <array>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -25,14 +28,14 @@ public:
     CompletionQueue& operator=(CompletionQueue&& other) noexcept = delete;
 
     void addSq(SubmissionQueue* sq, PassKey);
-    void removeSq(SubmissionQueue* sq, PassKey);
+    void removeSq(Qid qid, PassKey);
 
-    QueueStatus reap();
+    uint32_t reap(uint32_t limit = std::numeric_limits<uint32_t>::max());
 
     Queue<Cqe> queue;
 
 private:
-    std::vector<SubmissionQueue*> sqs_; // linearly searched for qid. longer list = slower
+    std::array<SubmissionQueue*, config::max_num_queues> sqs_; // flat array indexed by qid
     uint32_t head_;
     std::optional<uint16_t> interrupt_vector_;
     uint8_t phase_;

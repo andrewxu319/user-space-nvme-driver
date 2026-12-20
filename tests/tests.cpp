@@ -292,7 +292,10 @@ bool testAsync(const std::string& bdf) {
 
     std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for commands to complete
 
-    // TODO: REAP
+    uint32_t reaped{};
+    while (reaped < 2) {
+        reaped += driver.poll(cqid, 2);
+    }
 
     return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
 }

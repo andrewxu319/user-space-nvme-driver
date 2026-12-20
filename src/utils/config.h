@@ -1,0 +1,10 @@
+#pragma once
+
+#include <cstddef>
+
+namespace nvme_driver::config
+{
+
+inline constexpr size_t max_num_queues{ 64 }; // of each type
+
+}

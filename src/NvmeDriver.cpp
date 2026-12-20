@@ -152,7 +152,7 @@ std::expected<RequestHandle, NvmeDriver::Status> NvmeDriver::submitIoCmdAsync(co
 	assert(sqid > 0);
 
 	SubmissionQueue& sq{ *sqs_[sqid] };
-    auto req_handle_expected{ sq.post(cmd) };
+    auto req_handle_expected{ sq.post(cmd, callback) };
 	if (!req_handle_expected) {
 		logging::debugLog("Command submission failed with status code %d\n", static_cast<int>(req_handle_expected.error()));
 		return std::unexpected(Status::GenericError);
@@ -160,6 +160,12 @@ std::expected<RequestHandle, NvmeDriver::Status> NvmeDriver::submitIoCmdAsync(co
 	sq.ringDoorbell();
 
 	return std::move(*req_handle_expected);
+}
+
+// TODO: prevent reentrant calls (callback calling poll())
+// maybe also have timeouts
+uint32_t NvmeDriver::poll(Qid cqid, uint32_t limit) {
+	return cqs_[cqid]->reap(limit);
 }
 
 }
