@@ -17,6 +17,10 @@ concept IsValidCallbackFn = std::is_nothrow_invocable_v<FnType, T*, Request&>;
 
 /**
  * why make everything noexcept: want to make cq reap() atomic, otherwise there can be garbage cq behavior if the callback throws & modifies state
+ * other rules:
+ * * do not let fn_ call reap()
+ * * do not let fn_ free the Request / RequestHandle
+ * might decide one day to assert these with cmbc or something
  */    
 class Callback {
 public:
