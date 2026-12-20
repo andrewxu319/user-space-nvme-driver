@@ -127,15 +127,14 @@ std::expected<Cqe, NvmeDriver::Status> NvmeDriver::submitIoCmdSync(const IoSqe &
 	assert(sqid > 0);
 
 	SubmissionQueue& sq{ *sqs_[sqid] };
-    auto req_handle_expected{ sq.post(cmd) };
-	if (!req_handle_expected) {
-		logging::debugLog("Command submission failed with status code %d\n", static_cast<int>(req_handle_expected.error()));
-		return std::unexpected(Status::GenericError );
+    auto req_handle_opt{ sq.post(cmd) };
+	if (!req_handle_opt) {
+		return std::unexpected(Status::Full );
 	}
 	sq.ringDoorbell();
 
 	CompletionQueue& cq{ *cqs_[sq.cq.queue.qid] }; // go thru cqs_ to get a non-const reference
-	Request& req{ *req_handle_expected->req };
+	Request& req{ *req_handle_opt->req };
 	
 	while (req.state != Request::State::Callback) [[unlikely]] {
 		cq.reap();
@@ -152,14 +151,13 @@ std::expected<RequestHandle, NvmeDriver::Status> NvmeDriver::submitIoCmdAsync(co
 	assert(sqid > 0);
 
 	SubmissionQueue& sq{ *sqs_[sqid] };
-    auto req_handle_expected{ sq.post(cmd, callback) };
-	if (!req_handle_expected) {
-		logging::debugLog("Command submission failed with status code %d\n", static_cast<int>(req_handle_expected.error()));
-		return std::unexpected(Status::GenericError);
+    auto req_handle_opt{ sq.post(cmd, callback) };
+	if (!req_handle_opt) {
+		return std::unexpected(Status::Full);
 	}
 	sq.ringDoorbell();
 
-	return std::move(*req_handle_expected);
+	return std::move(*req_handle_opt);
 }
 
 // TODO: prevent reentrant calls (callback calling poll())

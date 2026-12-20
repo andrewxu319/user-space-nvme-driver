@@ -5,7 +5,7 @@
 #include "Queue.h"
 #include "data_structures/PoolAllocator.h"
 
-#include <expected>
+#include <optional>
 
 namespace nvme_driver
 {
@@ -21,8 +21,8 @@ public:
     SubmissionQueue& operator=(const SubmissionQueue& other) = delete;
     SubmissionQueue& operator=(SubmissionQueue&& other) noexcept = delete;
 
-    std::expected<RequestHandle, QueueStatus> post(const IoSqe& sqe, Callback callback = {}); // push to queue, but dont notify controller yet
-    QueueStatus ringDoorbell();
+    std::optional<RequestHandle> post(const IoSqe& sqe, Callback callback = {}); // push to queue, but dont notify controller yet
+    bool ringDoorbell();
     void deallocate(Request& req);
     void complete(const Cqe& cqe);
 
@@ -32,7 +32,7 @@ public:
 private:
     PoolAllocator<Request, uint32_t> in_flight_;
     uint32_t tail_;
-    uint32_t published_tail_;
+    uint32_t published_tail_; // 1 + last published entry. where the next entry goes. purpose: avoid redundant doorbell writes
     uint32_t depth_;
     uint32_t occupancy_;
 };

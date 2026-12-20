@@ -16,12 +16,6 @@
 namespace nvme_driver
 {
 
-enum class QueueStatus : uint8_t {
-    Success = 0,
-    Full, // todo: add more error types
-    Redundant // don't need to ring doorbell bc we already did elsewhere
-};
-
 template <typename T>
 concept QueueEntry = std::same_as<T, IoSqe> || std::same_as<T, Cqe>;
 
@@ -33,7 +27,7 @@ public:
     DmaBuf dma_buf; // metadata of the dma buffer (one or more pages)
     T* entries;
     NvmeCtrl& ctrl;
-    uint32_t depth;
+    uint32_t depth; // actual usable depth is 1 less than this because head == tail means empty
     volatile uint32_t* doorbell;
     Qid qid;
     uint8_t doorbell_stride;
