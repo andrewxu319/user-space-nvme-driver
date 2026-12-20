@@ -4,6 +4,7 @@
 #include "utils/logging.h"
 #include "utils/types.h"
 
+#include <chrono>
 #include <cstring>
 
 namespace nvme_driver
@@ -47,18 +48,20 @@ std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe
     if (occupancy_ >= depth_ - 1) {
         return std::unexpected(QueueStatus::Full);
     }
-    auto [req, cid]{ in_flight_.allocate() };
+    auto [req, cid]{ in_flight_.allocate(
+        sqe,
+        Cqe{},
+        callback,
+        this,
+        std::chrono::steady_clock::now().time_since_epoch(),
+        Request::State::InFlight
+    ) };
     if (!req) {
         return std::unexpected(QueueStatus::Full);
     }
+    req->sqe.setCid(cid);
 
     occupancy_++;
-
-    req->sqe = sqe;
-    req->sqe.setCid(cid);
-    req->callback = callback;
-    req->sq = this;
-    req->state = Request::State::InFlight;
 
     queue.entries[tail_] = req->sqe;
 

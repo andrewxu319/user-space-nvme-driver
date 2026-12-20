@@ -49,8 +49,7 @@ constexpr Callback::Callback(Fn fn, void* ctx) noexcept
 // also nop must come after the constructor
 constexpr Callback Callback::nop{ [](void*, const Request&) noexcept {}, nullptr };
 
-inline void Callback::operator()(Request &req) const noexcept
-{
+inline void Callback::operator()(Request &req) const noexcept {
     assert(fn_);
     fn_(ctx_, req);
 }

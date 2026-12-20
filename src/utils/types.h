@@ -13,11 +13,12 @@
 
 #include <vfn/nvme.h>
 
+#include <chrono>
 #include <cstddef>
 
 using Qid = uint16_t;
 using Iova = uint64_t;
-using Time = uint64_t;
+using Time = std::chrono::steady_clock::duration; // store this to make it trivially default constructible
 
 #define NVME_FIELD_GET(value, name) \
 	(((value) >> NVME_##name##_SHIFT) & NVME_##name##_MASK)

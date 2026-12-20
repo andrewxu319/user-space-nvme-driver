@@ -1,5 +1,6 @@
 #include "CompletionQueue.h"
 
+#include "utils/logging.h"
 #include "utils/types.h"
 
 #include <algorithm>
@@ -36,49 +37,45 @@ CompletionQueue::~CompletionQueue() {
     queue.ctrl.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
 }
 
-void CompletionQueue::addSq(SubmissionQueue *sq, PassKey) {
-    sqs_.push_back(sq);
+void CompletionQueue::addSq(SubmissionQueue* sq, PassKey) {
+    logging::checkCondition(sqs_[sq->queue.qid] == nullptr);
+    sqs_[sq->queue.qid] = sq;
 }
 
-void CompletionQueue::removeSq(SubmissionQueue *sq, PassKey) {
-    sqs_.erase(std::find(sqs_.begin(), sqs_.end(), sq));
+void CompletionQueue::removeSq(Qid qid, PassKey) {
+    logging::checkCondition(sqs_[qid] != nullptr);
+    sqs_[qid] = nullptr;
 }
 
-QueueStatus CompletionQueue::reap()
-{
+uint32_t CompletionQueue::reap(uint32_t limit) {
+    uint32_t reaped{}; // how many entries were reaped
     uint32_t old_head{ head_ };
 
-    while (true) { // TODO (maybe): max reap limit + return code indicating this
+    while (reaped < limit) { // TODO (maybe): max reap limit + return code indicating this
         const Cqe* cqe{ &queue.entries[head_] };
         if ((*reinterpret_cast<const volatile uint16_t*>(&cqe->raw.sfp) & 0x1) != phase_) { // if different
             dma_rmb(); // load barrier
-
-            // TODO: change search to start where the prev search ended
-            // loop thru all sq's to find which one matches the request's sqid
-            auto it{ std::find_if(sqs_.begin(), sqs_.end(), [cqe](const SubmissionQueue* sq) {
-                return sq->queue.qid == cqe->raw.sqid;
-            } ) };
-            if (it != sqs_.end()) [[likely]] {
-                (*it)->complete(*cqe);
-            }
-
+            
             if (++head_ == queue.depth) [[unlikely]] {
                 head_ = 0;
                 phase_ ^= 0x1; // flip phase
             }
+
+            reaped++;
+            sqs_[cqe->raw.sqid]->complete(*cqe); // no error checking. might be nullptr
         } else {
             break;
         }
     }
 
     if (head_ == old_head) {
-        return QueueStatus::Redundant;
+        return reaped;
     }
 
     mb();
     *queue.doorbell = head_;
 
-    return QueueStatus::Success;
+    return reaped;
 }
 
 }
