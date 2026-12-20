@@ -34,7 +34,7 @@ bool testFlush(const std::string& bdf)
     Qid cqid{ driver.addCq(32) };
     Qid sqid{ driver.addSq(32, cqid) };
 
-    auto cqe_expected{ driver.submitIoCmdSync({
+    auto cqe_req_handle_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Flush,
         Sqe::Psdt::Prp,
         false,
@@ -45,9 +45,9 @@ bool testFlush(const std::string& bdf)
         0,
         0, 0, 0, 0, 0, 0
     }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(cqe_expected.has_value());
+    logging::checkCondition(cqe_req_handle_expected.has_value());
 
-    const Cqe& cqe{ *cqe_expected };
+    const Cqe& cqe{ *cqe_req_handle_expected };
     logging::printCqe(cqe);
     return cqe.getStatus().sc == Cqe::StatusCode::Success;
 }
@@ -72,7 +72,7 @@ bool testWriteReadOneBlock(const std::string& bdf) {
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     // send write request
-    auto wr_cqe_expected{ driver.submitIoCmdSync({
+    auto wr_cqe_req_handle_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Write,
         Sqe::Psdt::Prp,
         false,
@@ -88,13 +88,13 @@ bool testWriteReadOneBlock(const std::string& bdf) {
         0,
         0
     }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(wr_cqe_expected.has_value());
-    const Cqe& wr_cqe{ *wr_cqe_expected };
+    logging::checkCondition(wr_cqe_req_handle_expected.has_value());
+    const Cqe& wr_cqe{ *wr_cqe_req_handle_expected };
     logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(wr_cqe);
     
     // send read request
-    auto rd_cqe_expected{ driver.submitIoCmdSync({
+    auto rd_cqe_req_handle_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Read,
         Sqe::Psdt::Prp,
         false,
@@ -110,8 +110,8 @@ bool testWriteReadOneBlock(const std::string& bdf) {
         0,
         0
     }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(rd_cqe_expected.has_value());
-    const Cqe& rd_cqe{ *rd_cqe_expected };
+    logging::checkCondition(rd_cqe_req_handle_expected.has_value());
+    const Cqe& rd_cqe{ *rd_cqe_req_handle_expected };
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(rd_cqe);
 
@@ -165,7 +165,7 @@ bool testWriteReadMultiPage(const std::string& bdf) {
     fill_prp_list(*rd_prp_list, rd_prp1);
 
     // send write request
-    auto wr_cqe_expected{ driver.submitIoCmdSync({
+    auto wr_cqe_req_handle_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Write,
         Sqe::Psdt::Prp,
         false,
@@ -181,13 +181,13 @@ bool testWriteReadMultiPage(const std::string& bdf) {
         0,
         0
     }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(wr_cqe_expected.has_value());
-    const Cqe& wr_cqe{ *wr_cqe_expected };
+    logging::checkCondition(wr_cqe_req_handle_expected.has_value());
+    const Cqe& wr_cqe{ *wr_cqe_req_handle_expected };
     logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(wr_cqe);
     
     // send read request
-    auto rd_cqe_expected{ driver.submitIoCmdSync({
+    auto rd_cqe_req_handle_expected{ driver.submitIoCmdSync({
         IoSqe::Opcode::Read,
         Sqe::Psdt::Prp,
         false,
@@ -203,8 +203,8 @@ bool testWriteReadMultiPage(const std::string& bdf) {
         0,
         0
     }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(rd_cqe_expected.has_value());
-    const Cqe& rd_cqe{ *rd_cqe_expected };
+    logging::checkCondition(rd_cqe_req_handle_expected.has_value());
+    const Cqe& rd_cqe{ *rd_cqe_req_handle_expected };
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(rd_cqe);
 
@@ -242,7 +242,7 @@ bool testAsync(const std::string& bdf) {
         }
     };
     Callback wr_callback{ Callback::make<wr_callback_lambda, const std::string_view>(&wr_ctx) };
-    auto wr_status{ driver.submitIoCmdAsync({
+    auto wr_req_handle_expected{ driver.submitIoCmdAsync({
         IoSqe::Opcode::Write,
         Sqe::Psdt::Prp,
         false,
@@ -258,7 +258,7 @@ bool testAsync(const std::string& bdf) {
         0,
         0
     }, wr_callback, sqid) };
-    logging::checkCondition(wr_status.has_value());
+    logging::checkCondition(wr_req_handle_expected.has_value());
 
     // send read request
     static constexpr std::string_view rd_ctx{ "Read command callback context successfully interpreted" };
@@ -272,7 +272,7 @@ bool testAsync(const std::string& bdf) {
         }
     };
     Callback rd_callback{ Callback::make<rd_callback_lambda, const std::string_view>(&rd_ctx) };
-    auto rd_status{ driver.submitIoCmdAsync({
+    auto rd_req_handle_expected{ driver.submitIoCmdAsync({
         IoSqe::Opcode::Read,
         Sqe::Psdt::Prp,
         false,
@@ -288,7 +288,7 @@ bool testAsync(const std::string& bdf) {
         0,
         0
     }, rd_callback, sqid) };
-    logging::checkCondition(rd_status.has_value());
+    logging::checkCondition(rd_req_handle_expected.has_value());
 
     std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for commands to complete
 
@@ -298,6 +298,78 @@ bool testAsync(const std::string& bdf) {
     }
 
     return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+}
+
+bool testSqFull(const std::string &bdf) {
+    NvmeDriver driver{ bdf };
+    constexpr uint32_t depth{ 4 };
+    Qid cqid{ driver.addCq(depth) };
+    Qid sqid{ driver.addSq(depth, cqid) };
+
+    size_t lba{ driver.lba };
+    uint16_t num_blocks{ 1 };
+    // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
+    size_t arr_size_bytes{ num_blocks * lba };
+    size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
+    DmaBuf rd_buf{ driver.dmaAllocate(arr_size_bytes) };
+
+    uint32_t* rd_arr{static_cast<uint32_t*>(rd_buf.raw.vaddr) };
+    std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
+
+    int success_count{};
+    int failure_count{};
+
+    constexpr int attempts{ 30 };
+    std::vector<std::optional<RequestHandle>> req_handles{}; // this solves the problem of each RequestHandle going out of scope at the end of its loop iteration. move them into a persistent owning array
+    req_handles.reserve(depth - 1);
+    std::array<int, attempts> indices{}; // same lifetim4e issue but for i
+    std::ranges::iota(indices, 0);
+    for (int i{}; i < attempts; i++) {
+        // send read request
+        constexpr auto rd_callback_lambda{
+            [](const int* ctx, const Request& req) noexcept {
+                const Cqe& cqe{ req.cqe };
+                logging::checkCondition(cqe.getStatus().sc == Cqe::StatusCode::Success);
+                // logging::printCqe(cqe);
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                std::println("Attempted {} succeeded", *ctx);
+            }
+        };
+        Callback rd_callback{ Callback::make<rd_callback_lambda, const int>(&indices[i]) }; // ctx is the attempt #
+        auto rd_req_handle_expected{ driver.submitIoCmdAsync({
+            IoSqe::Opcode::Read,
+            Sqe::Psdt::Prp,
+            false,
+            false,
+            1,
+            0,
+            rd_buf.raw.iova,
+            0,
+            1000, // slba lower 32 bits: "starting lba". arbitrary block number
+            0, // slba upper 32 bits
+            static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+            0,
+            0,
+            0
+        }, rd_callback, sqid) };
+
+        if (rd_req_handle_expected.has_value()) {
+            success_count++;
+            req_handles.push_back(std::move(*rd_req_handle_expected));
+        } else if (rd_req_handle_expected.error() == NvmeDriver::Status::Full) {
+            failure_count++;
+        } else {
+            logging::checkCondition(false);
+        }
+    }
+
+    std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for commands to complete
+
+    driver.poll(cqid);
+
+    std::println("{} commands successfully post ({} expected), {} failures from full SQ ({} expected)", success_count, depth - 1, failure_count, attempts - depth + 1);
+
+    return (success_count == depth - 1) && (failure_count == attempts - depth + 1);
 }
 
 }

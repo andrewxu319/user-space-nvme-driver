@@ -68,8 +68,8 @@ uint32_t CompletionQueue::reap(uint32_t limit) {
         }
     }
 
-    if (head_ == old_head) {
-        return reaped;
+    if (reaped == 0) { // no new cqe's since last reap
+        return 0;
     }
 
     mb();

@@ -15,7 +15,7 @@ SubmissionQueue::SubmissionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_
     cq{ cq },
     in_flight_{ depth - 1 },
     tail_{},
-    published_tail_{ depth - 1 },
+    published_tail_{},
     depth_{ depth },
     occupancy_{}
 {
@@ -44,9 +44,10 @@ SubmissionQueue::~SubmissionQueue() {
     queue.ctrl.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
 }
 
-std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe, Callback callback) {
+// nullopt means full. this is the only error condition possible
+std::optional<RequestHandle> SubmissionQueue::post(const IoSqe& sqe, Callback callback) {
     if (occupancy_ >= depth_ - 1) {
-        return std::unexpected(QueueStatus::Full);
+        return std::nullopt;
     }
     auto [req, cid]{ in_flight_.allocate(
         sqe,
@@ -57,7 +58,7 @@ std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe
         Request::State::InFlight
     ) };
     if (!req) {
-        return std::unexpected(QueueStatus::Full);
+        return std::nullopt;
     }
     req->sqe.setCid(cid);
 
@@ -69,20 +70,22 @@ std::expected<RequestHandle, QueueStatus> SubmissionQueue::post(const IoSqe& sqe
         tail_ = 0;
     }
 
-    return RequestHandle{ *req };
+    return std::optional<RequestHandle>{ std::in_place, *req }; // no rvo for optional. `RequestHandle{ *req }` results in a move
 }
 
-QueueStatus SubmissionQueue::ringDoorbell() {
+// true for success. false for redundant
+bool SubmissionQueue::ringDoorbell() {
     if (tail_ == published_tail_) {
-        return QueueStatus::Redundant;
+        return false ;
     }
 
     // memory barrier
     wmb();
 
     *reinterpret_cast<volatile uint32_t*>(queue.doorbell) = tail_;
+    published_tail_ = tail_;
 
-    return QueueStatus::Success;
+    return true;
 }
 
 void SubmissionQueue::deallocate(Request& req) {
@@ -92,6 +95,8 @@ void SubmissionQueue::deallocate(Request& req) {
 }
 
 void SubmissionQueue::complete(const Cqe& cqe) {
+    occupancy_--;
+
     uint16_t cid{ cqe.raw.cid };
     Request& req{ in_flight_.get(cid) };
 
