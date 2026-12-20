@@ -11,6 +11,9 @@ threading models
 - N:1---many compute threads & 1 io thread
 implement threading layer for 1:1 and N:1
 
+other stuff
+- memory pools for dma, hugepage
+
 ## vmware vm
 ssh
 ```
