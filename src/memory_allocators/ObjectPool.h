@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include "data_structures/AllocationPolicy.h"
+#include "memory_allocators/AllocationPolicy.h"
 
 #include <array>
 #include <concepts>
@@ -16,9 +16,9 @@ namespace nvme_driver
 {
 
 template <TriviallyAllocatable T, AllocatorIndex Index = size_t>
-class PoolAllocator {
+class ObjectPool {
 public:
-    PoolAllocator(Index capacity);
+    ObjectPool(Index capacity);
 
     union Node {
         Index next;
@@ -43,10 +43,10 @@ private:
     static constexpr Index full_marker{ std::numeric_limits<Index>::max() };
 };
 
-static_assert(AllocationPolicy<PoolAllocator<int, size_t>, int, size_t>);
+static_assert(AllocationPolicy<ObjectPool<int, size_t>, int, size_t>);
 
 template <TriviallyAllocatable T, AllocatorIndex Index>
-PoolAllocator<T, Index>::PoolAllocator(Index capacity)
+ObjectPool<T, Index>::ObjectPool(Index capacity)
     : data_{ std::make_unique<Node[]>(capacity) },
       capacity_{ capacity },
       freelist_{ } {
@@ -59,7 +59,7 @@ PoolAllocator<T, Index>::PoolAllocator(Index capacity)
 template <TriviallyAllocatable T, AllocatorIndex Index>
 template <typename... Args>
 requires std::is_nothrow_constructible_v<T, Args...>
-std::pair<T*, Index> PoolAllocator<T, Index>::allocate(Args&&... args) noexcept {
+std::pair<T*, Index> ObjectPool<T, Index>::allocate(Args&&... args) noexcept {
     if (isFull()) return { nullptr, full_marker };
 
     Index found_idx{ freelist_ };
@@ -72,33 +72,33 @@ std::pair<T*, Index> PoolAllocator<T, Index>::allocate(Args&&... args) noexcept 
 }
 
 template <TriviallyAllocatable T, AllocatorIndex Index>
-void PoolAllocator<T, Index>::deallocate(T* node) noexcept {
+void ObjectPool<T, Index>::deallocate(T* node) noexcept {
     deallocate(ptrToIdx(node));
 }
 
 template <TriviallyAllocatable T, AllocatorIndex Index>
-void PoolAllocator<T, Index>::deallocate(Index node) noexcept {
+void ObjectPool<T, Index>::deallocate(Index node) noexcept {
     data_[node].next = freelist_;
     freelist_        = node;
 }
 
 template <TriviallyAllocatable T, AllocatorIndex Index>
-T& PoolAllocator<T, Index>::get(Index node) noexcept {
+T& ObjectPool<T, Index>::get(Index node) noexcept {
     return data_[node].value;
 }
 
 template <TriviallyAllocatable T, AllocatorIndex Index>
-const T& PoolAllocator<T, Index>::get(Index node) const noexcept {
+const T& ObjectPool<T, Index>::get(Index node) const noexcept {
     return data_[node].value;
 }
 
 template <TriviallyAllocatable T, AllocatorIndex Index>
-bool PoolAllocator<T, Index>::isFull() const noexcept {
+bool ObjectPool<T, Index>::isFull() const noexcept {
     return freelist_ == full_marker;
 }
 
 template <TriviallyAllocatable T, AllocatorIndex Index>
-Index PoolAllocator<T, Index>::ptrToIdx(T* ptr) const noexcept {
+Index ObjectPool<T, Index>::ptrToIdx(T* ptr) const noexcept {
     Node* node_ptr{ reinterpret_cast<Node*>(ptr) };
     return static_cast<Index>(node_ptr - data_.get());
 }

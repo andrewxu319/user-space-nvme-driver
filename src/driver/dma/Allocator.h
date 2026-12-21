@@ -1,15 +1,22 @@
-// #pragma once
+#pragma once
 
-// namespace nvme_driver::dma
-// {
+#include "driver/dma/Buffer.h"
+#include "memory_allocators/AllocationPolicy.h"
 
-// template <AllocationPolicy Policy>
-// class Allocator {
-// public:
-//     Allocator();
+namespace nvme_driver::dma
+{
 
-// private:
-//     Policy policy_;
-// };
+template <RangeAllocationPolicy Policy>
+class Allocator {
+public:
+    Allocator(size_t capacity);
 
-// }
+    Policy policy_;
+};
+
+template <RangeAllocationPolicy Policy>
+Allocator<Policy>::Allocator(size_t capacity) {
+    // allocate memory
+}
+
+}

@@ -4,6 +4,6 @@ target_include_directories(nvme_driver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}) # mak
 
 target_link_libraries(nvme_driver PUBLIC PkgConfig::libvfn)
 
-add_subdirectory(data_structures)
+add_subdirectory(memory_allocators)
 add_subdirectory(driver)
 add_subdirectory(utils)

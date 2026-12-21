@@ -91,3 +91,8 @@ vscode refactoring (variable renaming) is quite nice
 placement new for reinterpreting raw buffers into objects / arrays
 
 having as many compile time & debug time checks as possible
+
+making `MemoryRange` fit in register (16 bytes max)
+concepts & templates for memory allocators. configurable memory chunk size buckets
+
+different memory allocators for dma

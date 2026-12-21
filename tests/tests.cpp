@@ -4,6 +4,7 @@
 #include "driver/NvmeDriver.h"
 #include "driver/SubmissionQueue.h"
 #include "driver/dma/Buffer.h"
+#include "runtime/Reactor.h"
 #include "utils/logging.h"
 
 #include <algorithm>
