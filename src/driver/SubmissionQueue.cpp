@@ -12,23 +12,21 @@ namespace nvme_driver
 
 SubmissionQueue::SubmissionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, CompletionQueue& cq)
     : queue{ ctrl, qid, depth, doorbell_stride },
-    cq{ cq },
-    in_flight_{ depth - 1 },
-    tail_{},
-    published_tail_{},
-    depth_{ depth },
-    occupancy_{}
-{
+      cq{ cq },
+      in_flight_{ depth - 1 },
+      tail_{},
+      published_tail_{},
+      depth_{ depth },
+      occupancy_{} {
     assert(1 <= qid && qid <= ctrl.getQueueConfig().nsqa);
 
     nvme_cmd cmd{ .create_sq{
         .opcode = NVME_ADMIN_CREATE_SQ,
-        .prp1 = queue.dma_buf.raw.iova,
-        .qid = qid,
-        .qsize = static_cast<uint16_t>(depth - 1),
+        .prp1   = queue.dma_buf.raw.iova,
+        .qid    = qid,
+        .qsize  = static_cast<uint16_t>(depth - 1),
         .qflags = NVME_Q_PC,
-        .cqid = cq.queue.qid
-    } };
+        .cqid   = cq.queue.qid } };
     ctrl.sendAdminCommand(cmd);
 
     cq.addSq(this, {});
@@ -38,8 +36,7 @@ SubmissionQueue::~SubmissionQueue() {
     nvme_cmd cmd{
         .delete_q{
             .opcode = NVME_ADMIN_DELETE_SQ,
-            .qid = queue.qid
-        }
+            .qid    = queue.qid }
     };
     queue.ctrl.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
 }
@@ -76,14 +73,14 @@ std::optional<RequestHandle> SubmissionQueue::post(const IoSqe& sqe, Callback ca
 // true for success. false for redundant
 bool SubmissionQueue::ringDoorbell() {
     if (tail_ == published_tail_) {
-        return false ;
+        return false;
     }
 
     // memory barrier
     wmb();
 
     *reinterpret_cast<volatile uint32_t*>(queue.doorbell) = tail_;
-    published_tail_ = tail_;
+    published_tail_                                       = tail_;
 
     return true;
 }
@@ -106,13 +103,13 @@ void SubmissionQueue::complete(const Cqe& cqe) {
     }
 
     assert(req.state == Request::State::InFlight);
-    req.cqe = cqe;
+    req.cqe   = cqe;
     req.state = Request::State::Callback;
-    
+
     req.callback(req);
 
     // this check is needed in multithreaded scenarios. request gets orphaned during the callback
-    if (req.state == Request::State::Orphan) {   
+    if (req.state == Request::State::Orphan) {
         in_flight_.deallocate(cid);
         return;
     }

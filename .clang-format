@@ -1,0 +1,23 @@
+BasedOnStyle: WebKit
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterNamespace: true
+  AfterFunction: false
+  AfterControlStatement: Never
+  BeforeElse: false
+  SplitEmptyFunction: false
+BreakConstructorInitializers: BeforeColon
+PackConstructorInitializers: Never
+SpaceBeforeCpp11BracedList: false
+AlignAfterOpenBracket: BlockIndent
+RequiresClausePosition: WithPreceding
+SpaceBeforeParens: Custom
+SpaceBeforeParensOptions:
+  AfterControlStatements: true
+  AfterRequiresInClause: true
+NamespaceIndentation: None
+IncludeBlocks: Preserve
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AlwaysBreakTemplateDeclarations: Yes
+AlignConsecutiveAssignments: Consecutive
+SpaceInEmptyParentheses: false

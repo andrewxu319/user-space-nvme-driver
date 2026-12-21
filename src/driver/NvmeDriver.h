@@ -41,10 +41,10 @@ public:
     std::expected<RequestHandle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback, Qid sqid); // maybe add deadlines later, but don't see a need now (ane might be too complex)
     uint32_t poll(Qid cqid, uint32_t limit = std::numeric_limits<uint32_t>::max());
 
-    enum Opcode : uint8_t{
+    enum Opcode : uint8_t {
         Flush = 0x00,
         Write = 0x01,
-        Read = 0x02
+        Read  = 0x02
     };
 
     size_t lba; // bytes
