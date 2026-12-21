@@ -1,24 +1,24 @@
-#include "DmaBuf.h"
+#include "Buffer.h"
 
 #include "utils/logging.h"
 
-namespace nvme_driver
+namespace nvme_driver::dma
 {
 
-DmaBuf::DmaBuf(iommu_ctx* iommu_context, size_t size) {
+Buffer::Buffer(iommu_ctx* iommu_context, size_t size) {
     // allocate 1 or more pages of dma memory to store the queue's proper contents
     logging::checkStatus(iommu_get_dmabuf(iommu_context, &raw, size, 0x0));
 }
 
-DmaBuf::~DmaBuf() {
+Buffer::~Buffer() {
     iommu_put_dmabuf(&raw);
 }
 
-DmaBuf::DmaBuf(DmaBuf&& other) noexcept
-    : raw{ std::exchange(other.raw, {}) } {
+Buffer::Buffer(Buffer&& other) noexcept
+    : raw{ std::exchange(other.raw, { }) } {
 }
 
-DmaBuf& DmaBuf::operator=(DmaBuf&& other) noexcept {
+Buffer& Buffer::operator=(Buffer&& other) noexcept {
     std::swap(raw, other.raw);
     return *this;
 }

@@ -35,7 +35,7 @@ public:
     Qid addCq(uint32_t depth);
     Qid addSq(uint32_t depth, Qid cqid);
 
-    DmaBuf dmaAllocate(size_t size);
+    dma::Buffer dmaAllocate(size_t size);
 
     std::expected<Cqe, Status> submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
     std::expected<RequestHandle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback, Qid sqid); // maybe add deadlines later, but don't see a need now (ane might be too complex)
