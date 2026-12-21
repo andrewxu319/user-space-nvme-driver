@@ -3,6 +3,8 @@
 #pragma once
 
 #include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <type_traits>
 #include <utility>
 
@@ -27,6 +29,25 @@ concept AllocationPolicy = TriviallyAllocatable<T> && AllocatorHandle<Handle> &&
     { p.get(handle) } noexcept -> std::same_as<T&>;
     { p_const.get(handle) } noexcept -> std::same_as<const T&>;
     { p_const.isFull() } noexcept -> std::same_as<bool>;
+};
+
+struct MemoryRange {
+    size_t offset;
+    uint32_t size; // to make everything fit in 16 bytes
+    uint8_t size_class_idx;
+
+    bool valid() const {
+        return size != 0;
+    }
+
+    bool operator==(const MemoryRange&) const = default; // to satisfy AllocatorHandle equality_comparable
+};
+static_assert(AllocatorHandle<MemoryRange>);
+
+template <typename P>
+concept RangeAllocationPolicy = requires(P& p, uint32_t size, MemoryRange memory_range) {
+    { p.allocate(size) } noexcept -> std::same_as<MemoryRange>;
+    { p.deallocate(memory_range) } noexcept -> std::same_as<void>;
 };
 
 }
