@@ -1,7 +1,6 @@
 target_sources(nvme_driver PRIVATE
     CompletionQueue.cpp
     Cqe.cpp
-    DmaBuf.cpp
     IoSqe.cpp
     NvmeDriver.cpp
     NvmeCtrl.cpp
@@ -9,3 +8,5 @@ target_sources(nvme_driver PRIVATE
     Sqe.cpp
     SubmissionQueue.cpp
 )
+
+add_subdirectory(dma)

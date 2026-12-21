@@ -13,10 +13,10 @@ namespace nvme_driver
 {
 
 NvmeDriver::NvmeDriver(const std::string& bdf)
-    : cqs_{},
-      sqs_{},
+    : cqs_{ },
+      sqs_{ },
       ctrl_{ bdf },
-      queues_state_mutex_{},
+      queues_state_mutex_{ },
       curr_cqid_{ 1 },
       curr_sqid_{ 1 } {
     static_assert(std::endian::native == std::endian::little);
@@ -71,8 +71,8 @@ Qid NvmeDriver::addSq(uint32_t depth, Qid cqid) {
 
 // TODO: assert that it's page-aligned
 // make sure size >= num_blocks * lba. this prevents out of bounds writes. basically round up to the nearest lba from actual data size
-DmaBuf NvmeDriver::dmaAllocate(size_t size) {
-    return DmaBuf{ ctrl_.getIommuCtx(), size }; // rvo
+dma::Buffer NvmeDriver::dmaAllocate(size_t size) {
+    return dma::Buffer{ ctrl_.getIommuCtx(), size }; // rvo
 }
 
 std::expected<Cqe, NvmeDriver::Status> NvmeDriver::submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline) {
