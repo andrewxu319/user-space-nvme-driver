@@ -37,13 +37,12 @@ public:
 template <QueueEntry T>
 Queue<T>::Queue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride)
     : dma_buf{ ctrl.getIommuCtx(), depth * sizeof(T) }, // allocate 1 or more pages of dma memory to store the queue's proper contents
-    entries{ static_cast<T*>(dma_buf.raw.vaddr) },
-    ctrl{ ctrl },
-    depth{ depth },
-    doorbell{ reinterpret_cast<volatile uint32_t*>(ctrl.getDoorbells() + (2 * qid + std::same_as<T, Cqe>) * (4 << doorbell_stride)) },
-    qid{ qid },
-    doorbell_stride{ doorbell_stride }
-{
+      entries{ static_cast<T*>(dma_buf.raw.vaddr) },
+      ctrl{ ctrl },
+      depth{ depth },
+      doorbell{ reinterpret_cast<volatile uint32_t*>(ctrl.getDoorbells() + (2 * qid + std::same_as<T, Cqe>)*(4 << doorbell_stride)) },
+      qid{ qid },
+      doorbell_stride{ doorbell_stride } {
     assert(depth <= ctrl.getQueueConfig().mqes + 1); // mqes is 0-based
     assert(depth > 1);
 

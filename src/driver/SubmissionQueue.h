@@ -1,9 +1,9 @@
 #pragma once
 
+#include "data_structures/PoolAllocator.h"
+#include "driver/Queue.h"
 #include "driver/Request.h"
 #include "driver/RequestHandle.h"
-#include "driver/Queue.h"
-#include "data_structures/PoolAllocator.h"
 
 #include <optional>
 
@@ -16,9 +16,9 @@ class SubmissionQueue {
 public:
     SubmissionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, CompletionQueue& cq);
     ~SubmissionQueue();
-    SubmissionQueue(const SubmissionQueue& other) = delete;
-    SubmissionQueue(SubmissionQueue&& other) noexcept = delete;
-    SubmissionQueue& operator=(const SubmissionQueue& other) = delete;
+    SubmissionQueue(const SubmissionQueue& other)                = delete;
+    SubmissionQueue(SubmissionQueue&& other) noexcept            = delete;
+    SubmissionQueue& operator=(const SubmissionQueue& other)     = delete;
     SubmissionQueue& operator=(SubmissionQueue&& other) noexcept = delete;
 
     std::optional<RequestHandle> post(const IoSqe& sqe, Callback callback = {}); // push to queue, but dont notify controller yet

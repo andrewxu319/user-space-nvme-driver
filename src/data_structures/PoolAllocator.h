@@ -5,8 +5,8 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
-#include <memory>
 #include <limits>
+#include <memory>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -47,9 +47,8 @@ private:
 template <TriviallyPoolable T, std::unsigned_integral IndexT>
 PoolAllocator<T, IndexT>::PoolAllocator(IndexT capacity)
     : data_{ std::make_unique<Node[]>(capacity) },
-    capacity_{ capacity },
-    freelist_{}
-{
+      capacity_{ capacity },
+      freelist_{} {
     for (IndexT i{}; i < capacity - 1; i++) {
         data_[i].next = i + 1;
     }
@@ -63,7 +62,7 @@ std::pair<T*, IndexT> PoolAllocator<T, IndexT>::allocate(Args&&... args) {
 
     IndexT found_idx{ freelist_ };
     Node& found{ data_[found_idx] };
-    
+
     freelist_ = found.next;
 
     std::construct_at(&found.value, std::forward<Args>(args)...);
@@ -78,7 +77,7 @@ void PoolAllocator<T, IndexT>::deallocate(T* node) {
 template <TriviallyPoolable T, std::unsigned_integral IndexT>
 void PoolAllocator<T, IndexT>::deallocate(IndexT node) {
     data_[node].next = freelist_;
-    freelist_ = node;
+    freelist_        = node;
 }
 
 template <TriviallyPoolable T, std::unsigned_integral IndexT>
@@ -92,8 +91,7 @@ const T& PoolAllocator<T, IndexT>::get(IndexT node) const {
 }
 
 template <TriviallyPoolable T, std::unsigned_integral IndexT>
-bool PoolAllocator<T, IndexT>::isFull() const
-{
+bool PoolAllocator<T, IndexT>::isFull() const {
     return freelist_ == full_marker;
 }
 

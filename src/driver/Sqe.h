@@ -32,8 +32,8 @@ public:
     };
 
     enum class Psdt : uint8_t {
-        Prp = 0b00,
-        Sgl = 0b01,
+        Prp             = 0b00,
+        Sgl             = 0b01,
         SglWithMetadata = 0b10
     };
 
@@ -48,9 +48,11 @@ public:
     void setNsid(uint32_t nsid);
     Prps getDptrPrp() const; // prp1 (ptr to 1st page) and prp2 (if 1 page, 0. if 2 pages, ptr to 2nd page. if >2 pages, ptr to list of page ptrs)
     void setDptrPrp(Iova prp1, Iova prp2);
-    template <size_t DwordIdx> requires (isValidDwordIdx(DwordIdx))
+    template <size_t DwordIdx>
+    requires (isValidDwordIdx(DwordIdx))
     uint32_t getDword() const;
-    template <size_t DwordIdx> requires (isValidDwordIdx(DwordIdx))
+    template <size_t DwordIdx>
+    requires (isValidDwordIdx(DwordIdx))
     void setDword(uint32_t dword);
 
     nvme_cmd raw;
@@ -59,7 +61,8 @@ protected: // prevent explicit instantiation of the base class
     Sqe() = default; // do this to keep it trivially constructible
 };
 
-template <size_t DwordIdx> requires (isValidDwordIdx(DwordIdx))
+template <size_t DwordIdx>
+requires (isValidDwordIdx(DwordIdx))
 uint32_t Sqe::getDword() const {
     // must use std::byte* instead of uint32_t bc of strict aliasing rule. std::byte is always allowed
     // use memcpy instead of dereferencing to read out 4 bytes instead of 1
@@ -68,7 +71,8 @@ uint32_t Sqe::getDword() const {
     return result;
 }
 
-template <size_t DwordIdx> requires (isValidDwordIdx(DwordIdx))
+template <size_t DwordIdx>
+requires (isValidDwordIdx(DwordIdx))
 void Sqe::setDword(uint32_t dword) {
     memcpy(reinterpret_cast<std::byte*>(&raw) + DwordIdx * sizeof(uint32_t), &dword, sizeof(uint32_t));
 }

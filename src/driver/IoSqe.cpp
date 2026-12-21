@@ -107,7 +107,7 @@ Sqe::SglDescr IoSqe::getDptrSgl() const {
 
 void IoSqe::setDptrSgl(Iova addr, uint32_t len, uint8_t type) {
     raw.dptr.sgl.addr = addr;
-    raw.dptr.sgl.len = len;
+    raw.dptr.sgl.len  = len;
     raw.dptr.sgl.type = type;
 }
 
