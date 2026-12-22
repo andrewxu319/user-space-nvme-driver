@@ -86,7 +86,9 @@ bool SubmissionQueue::ringDoorbell() {
 }
 
 void SubmissionQueue::deallocate(Request& req) {
-    assert(req.state == Request::State::Pending || req.state == Request::State::Callback);
+    assert(req.state == Request::State::Zombie // completed successfully, then freed
+           || req.state == Request::State::Pending); // abandoned by caller
+    // in the orphan and callback cases, complete() deallocates them
     req.state = Request::State::Free;
     in_flight_.deallocate(req.cqe.raw.cid);
 }
@@ -114,6 +116,7 @@ void SubmissionQueue::complete(const Cqe& cqe) {
         return;
     }
 
+    // common path. finished, but not freed by the caller yet
     req.state = Request::State::Zombie;
 }
 

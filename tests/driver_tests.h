@@ -2,11 +2,8 @@
 
 #include <string>
 
-namespace nvme_driver::testing
+namespace nvme_driver::testing::driver
 {
-
-bool run(bool (&test)(const std::string&), std::string_view test_name, const std::string& bdf);
-void resetDriver();
 
 bool testFlush(const std::string& bdf);
 bool testWriteReadOneBlock(const std::string& bdf);

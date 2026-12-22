@@ -15,7 +15,7 @@ Buffer::~Buffer() {
 }
 
 Buffer::Buffer(Buffer&& other) noexcept
-    : raw{ std::exchange(other.raw, { }) } {
+    : raw{ std::exchange(other.raw, {}) } {
 }
 
 Buffer& Buffer::operator=(Buffer&& other) noexcept {

@@ -1,7 +1,6 @@
 #include "NvmeDriver.h"
 
 #include "driver/IoSqe.h"
-#include "utils/logging.h"
 #include "utils/sys.h"
 #include "utils/types.h"
 
@@ -13,10 +12,10 @@ namespace nvme_driver
 {
 
 NvmeDriver::NvmeDriver(const std::string& bdf)
-    : cqs_{ },
-      sqs_{ },
-      ctrl_{ bdf },
-      queues_state_mutex_{ },
+    : ctrl_{ bdf },
+      cqs_{},
+      sqs_{},
+      queues_state_mutex_{},
       curr_cqid_{ 1 },
       curr_sqid_{ 1 } {
     static_assert(std::endian::native == std::endian::little);
@@ -69,12 +68,6 @@ Qid NvmeDriver::addSq(uint32_t depth, Qid cqid) {
     return curr_sqid_ - 1;
 }
 
-// TODO: assert that it's page-aligned
-// make sure size >= num_blocks * lba. this prevents out of bounds writes. basically round up to the nearest lba from actual data size
-dma::Buffer NvmeDriver::dmaAllocate(size_t size) {
-    return dma::Buffer{ ctrl_.getIommuCtx(), size }; // rvo
-}
-
 std::expected<Cqe, NvmeDriver::Status> NvmeDriver::submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline) {
     assert(sqid > 0);
 
@@ -88,12 +81,12 @@ std::expected<Cqe, NvmeDriver::Status> NvmeDriver::submitIoCmdSync(const IoSqe& 
     CompletionQueue& cq{ *cqs_[sq.cq.queue.qid] }; // go thru cqs_ to get a non-const reference
     Request& req{ *req_handle_opt->req };
 
-    while (req.state != Request::State::Callback) [[unlikely]] {
+    while (req.state != Request::State::Callback && req.state != Request::State::Zombie) [[unlikely]] { // possible todo: which to short circuit?
+        assert(req.state != Request::State::Orphan); // orphan only reachable after req goes out of scope
         cq.reap();
-        if (std::chrono::steady_clock::now() >= deadline) [[unlikely]] {
-            req.state = Request::State::Orphan;
-            return std::unexpected(Status::Timeout);
-        }
+        // if (std::chrono::steady_clock::now() >= deadline) [[unlikely]] {
+        //     return std::unexpected(Status::Timeout);
+        // }
     }
 
     return req.cqe;

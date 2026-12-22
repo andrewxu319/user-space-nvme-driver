@@ -2,9 +2,11 @@
 
 #include "NvmeCtrl.h"
 
-#include "CompletionQueue.h"
-#include "SubmissionQueue.h"
-#include "utils/config.h"
+#include "driver/CompletionQueue.h"
+#include "driver/SubmissionQueue.h"
+#include "driver/dma/Allocator.h"
+#include "driver/dma/Buffer.h"
+#include "utils/logging.h"
 
 #include <vfn/nvme.h>
 
@@ -35,7 +37,8 @@ public:
     Qid addCq(uint32_t depth);
     Qid addSq(uint32_t depth, Qid cqid);
 
-    dma::Buffer dmaAllocate(size_t size);
+    template <RangeAllocationPolicy Policy, typename... Args>
+    dma::Allocator<Policy> makeDmaAllocator(Args&&... args);
 
     std::expected<Cqe, Status> submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
     std::expected<RequestHandle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback, Qid sqid); // maybe add deadlines later, but don't see a need now (ane might be too complex)
@@ -59,5 +62,14 @@ private:
     Qid curr_sqid_; // currently assume no queue removals. with removals, loop through cqs_ and sqs_ to find a free one
     uint8_t doorbell_stride_;
 };
+
+template <RangeAllocationPolicy Policy, typename... Args>
+dma::Allocator<Policy> NvmeDriver::makeDmaAllocator(Args&&... args) {
+    // there is probably a better way to do this
+    if constexpr (requires { Policy::size_classes; }) { // SegregatedPool
+        logging::checkCondition(Policy::size_classes.back() >= lba);
+    }
+    return { ctrl_.getIommuCtx(), args... };
+}
 
 }
