@@ -33,8 +33,8 @@ concept AllocationPolicy = TriviallyAllocatable<T> && AllocatorHandle<Handle> &&
 
 struct MemoryRange {
     size_t offset;
-    uint32_t size; // to make everything fit in 16 bytes
-    uint8_t size_class_idx;
+    uint32_t size; // to make everything fit in 16 bytes. size of single nvme transfer always fits in uint32_t
+    uint8_t size_class_idx; // no actual memory cost because of padding / alignment (16 bytes either way). for performance make sure any access to this is piggybacked off an access to some other field of MemoryRange. the benefit is saving a few arithmetic / maybe simd cycles to find the size class for a given size
 
     bool valid() const {
         return size != 0;
@@ -44,10 +44,15 @@ struct MemoryRange {
 };
 static_assert(AllocatorHandle<MemoryRange>);
 
+constexpr size_t arbitrary_size{ 100 };
+
 template <typename P>
 concept RangeAllocationPolicy = requires(P& p, uint32_t size, MemoryRange memory_range) {
+    { p.template allocate<arbitrary_size>() } noexcept -> std::same_as<MemoryRange>;
     { p.allocate(size) } noexcept -> std::same_as<MemoryRange>;
+    { p.template deallocate<arbitrary_size>(memory_range.offset) } noexcept -> std::same_as<void>;
     { p.deallocate(memory_range) } noexcept -> std::same_as<void>;
+    requires std::same_as<decltype(p.capacity), size_t>;
 };
 
 }

@@ -79,6 +79,9 @@ uint32_t CompletionQueue::reap(uint32_t limit) {
     }
 
     if (reaped == 0) { // no new cqe's since last reap
+#ifndef NDEBUG
+        reaping_ = false;
+#endif
         return 0;
     }
 
@@ -86,7 +89,6 @@ uint32_t CompletionQueue::reap(uint32_t limit) {
     *queue.doorbell = head_;
 
 #ifndef NDEBUG
-    if (reaping_) return 0;
     reaping_ = false;
 #endif
 

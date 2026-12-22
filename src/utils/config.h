@@ -1,6 +1,9 @@
 #pragma once
 
+#include "memory_allocators/SegregatedPool.h"
+
 #include <cstddef>
+#include <tuple>
 
 namespace nvme_driver::config
 {

@@ -49,8 +49,8 @@ Queue<T>::Queue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride
     // ideally do entries{ std::start_lifetime_as_array<T>(dma_buf_.raw->vaddr, depth) }, but my compiler doesn't have it yet
     // work in std::byte* for strict aliasing
     std::byte* base{ static_cast<std::byte*>(dma_buf.raw.vaddr) };
-    for (uint32_t i{ }; i < depth; i++) {
-        new (base + i * sizeof(T)) T{ };
+    for (uint32_t i{}; i < depth; i++) {
+        new (base + i * sizeof(T)) T{};
     }
 }
 

@@ -1,12 +1,11 @@
-#include "tests.h"
+#include "driver_tests.h"
 
 #include "driver/NvmeDriver.h"
 
-#include <cstdio>
 #include <chrono>
-#include <optional>
 #include <print>
 #include <string>
+#include <string_view>
 
 using namespace nvme_driver;
 
@@ -15,36 +14,52 @@ using namespace nvme_driver;
  * why put driver in an optional: allows for easy reset(), because NvmeDriver is not copyable (some of the members are not copyable) => can't copy a newly constructed temporary object into driver. making it movable is an option but i'm not sure if it makes sense to move a driver
  */
 
-#define RUN_TEST(test) \
-    { \
+#define RUN_TEST(test)                                          \
+    {                                                           \
         bool status{ testing::run(testing::test, #test, bdf) }; \
-        if (status) { \
-            passed++; \
-        } else { \
-            failed++; \
-        } \
+        if (status) {                                           \
+            passed++;                                           \
+        } else {                                                \
+            failed++;                                           \
+        }                                                       \
     }
 
+namespace nvme_driver::testing
+{
+
+bool run(bool (&test)(const std::string&), std::string_view test_name, const std::string& bdf) {
+    std::println("Running test: {}", test_name);
+
+    bool result{ test(bdf) };
+
+    std::println("Result: {}", result ? "passed" : "failed");
+    std::print("======================\n\n");
+
+    return result;
+}
+
+}
+
 int main(int argc, char* argv[]) {
-    std::string bdf{};
+    std::string bdf{ };
     if (argc == 1) {
         bdf = "0000:00:03.0";
     } else {
         bdf = argv[1];
     }
 
-    int passed{};
-    int failed{};
+    int passed{ };
+    int failed{ };
 
-    // RUN_TEST(testFlush);
-    // RUN_TEST(testWriteReadOneBlock);
-    // RUN_TEST(testWriteReadMultiPage);
-    // RUN_TEST(testAsync);
-    // RUN_TEST(testSqFull);
-    RUN_TEST(testOrphan);
-    
+    RUN_TEST(driver::testFlush);
+    RUN_TEST(driver::testWriteReadOneBlock);
+    RUN_TEST(driver::testWriteReadMultiPage);
+    RUN_TEST(driver::testAsync);
+    RUN_TEST(driver::testSqFull);
+    RUN_TEST(driver::testOrphan);
+
     std::println("Passed: {}", passed);
     std::println("Failed: {}", failed);
-    
+
     return 0;
 }

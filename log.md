@@ -46,11 +46,22 @@ run
 
 setup sudo ssh
 
-on boot, bind qemu nvme to vfio-pci (the following makes it do that automatically on boot)
+on boot, bind qemu nvme to vfio-pci (put the 2nd line in `.bashrc` maybe)
 ```
 sudo apt install driverctl
 sudo driverctl set-override 0000:00:03.0 vfio-pci
 ```
+
+reserve hugepages (16 here. change if needed)
+```
+echo 'vm.nr_hugepages=16' | sudo tee /etc/sysctl.d/80-hugepages.conf
+sudo sysctl --system
+```
+to check:
+```
+grep -i huge /proc/meminfo
+```
+
 
 ## libvfn
 ### building
@@ -96,3 +107,8 @@ making `MemoryRange` fit in register (16 bytes max)
 concepts & templates for memory allocators. configurable memory chunk size buckets
 
 different memory allocators for dma
+huge pages. multiple possible sizes
+
+`size_class_idx`: memory alignment/padding. taking advantage of extra padding memory
+
+ranges for transformations on constexpr arrays (e.g. sort, but removed)
