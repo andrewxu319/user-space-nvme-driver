@@ -7,7 +7,8 @@ namespace nvme_driver::runtime
 {
 
 class Reactor {
-    dma::Allocator<SegregatedPool<4096, 2048, 512>> dma_allocator_;
+public:
+    void run(); // continuously poll
 };
 
 }

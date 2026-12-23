@@ -13,6 +13,7 @@ implement threading layer for 1:1 and N:1
 
 other stuff
 - memory pools for dma, hugepage
+- global dma allocator, w/ per-thread caches
 
 ## vmware vm
 ssh
@@ -112,3 +113,25 @@ huge pages. multiple possible sizes
 `size_class_idx`: memory alignment/padding. taking advantage of extra padding memory
 
 ranges for transformations on constexpr arrays (e.g. sort, but removed)
+
+https://github.com/spdk/spdk/blob/master/doc/concurrency.md
+cache coherence flavored
+
+https://research.cs.wisc.edu/wind/Publications/joint/ufs-sosp21.pdf
+1 queue pair per io thread (reactor). application threads submit to the io thread via a ring
+
+https://www.vldb.org/pvldb/vol16/p2090-haas.pdf
+section 3.4
+says each thread should have its own qpair
+says dedicated io thread is bad empirically
+io_uring with SQPOLL does sq sharing
+
+costs of per-thread qpairs
+- limited # of hardware qpairs
+- less batching => more doorbell writes
+- more polling (burns cpu)
+- i still don't fully get the benefit of sharing cq's if the polling work just shifts from polling the cq to polling the reactor's completion queue, but i guess there are uses for it
+- - ok, seems useful in cases where one thread can handle all completions (thread A, B, C submit, thread D is the reactor and polls, thread E handles completions)
+- - https://lore.kernel.org/linux-rdma/4f097a6d-2555-784c-ec26-65688b1a296b@mellanox.com/ rdma example
+- - https://github.com/spdk/spdk/pull/3951 example
+potentially read this https://arxiv.org/html/2104.12197
