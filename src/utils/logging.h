@@ -18,7 +18,7 @@ inline constexpr bool DebugBuild{ true };
 #endif
 
 template <bool Debug = DebugBuild, typename... Args>
-requires (Debug)
+// requires (Debug)
 inline void debugLog(std::format_string<Args...> fstring, Args&&... args) {
     std::println(fstring, std::forward<Args>(args)...);
 }
