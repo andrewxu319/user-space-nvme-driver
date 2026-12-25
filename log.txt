@@ -161,3 +161,5 @@ is all of this excessively complex? dma allocation for example has several layer
 friend classes
 
 never move function return value because return values are always temporaries
+
+array of structs for preventing false sharing (each struct can be accessed by a separate thread independently; one lock per thread)
