@@ -5,7 +5,7 @@
 #include "driver/CompletionQueue.h"
 #include "driver/SubmissionQueue.h"
 #include "driver/dma/Allocator.h"
-#include "driver/dma/Buffer.h"
+#include "driver/dma/OwningBuffer.h"
 #include "utils/logging.h"
 
 #include <vfn/nvme.h>
@@ -69,7 +69,7 @@ dma::Allocator<Policy> NvmeDriver::makeDmaAllocator(Args&&... args) {
     if constexpr (requires { Policy::size_classes; }) { // SegregatedPool
         logging::checkCondition(Policy::size_classes.back() >= lba);
     }
-    return { ctrl_.getIommuCtx(), args... };
+    return { ctrl_.getIommuCtx(), std::forward<Args>(args)... };
 }
 
 }

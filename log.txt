@@ -135,3 +135,29 @@ costs of per-thread qpairs
 - - https://lore.kernel.org/linux-rdma/4f097a6d-2555-784c-ec26-65688b1a296b@mellanox.com/ rdma example
 - - https://github.com/spdk/spdk/pull/3951 example
 potentially read this https://arxiv.org/html/2104.12197
+
+template stuff... in `dma::Cache`, mapping size class idx -> lambda that returns reference to the correct array of cached `dma::Buffer`s
+basically compile time lookup table
+
+PUT STATIC ASSERTS OUTSIDE THE CLASS DECLARATION because (specifically for concepts) they might need to see the whole class definition during evaluation
+
+for size classes: variadic template parameters or std::array template parameter?
+- compiles down to the same thing
+- std::array more verbose for caller
+- both need a lot of `requires` clauses for type & size checking
+- std::array verbose for e.g. initializing `pools_`
+- passing `std::array` into variadic template is annoying https://stackoverflow.com/questions/60434033/how-do-i-expand-a-compile-time-stdarray-into-a-parameter-pack/60440611#60440611
+
+all `requires` clauses must match exactly in declaration & out of line definition. AND also same position (before or after signature)
+
+template disambiguator
+
+lots of asserts
+
+common pattern---use immediately invoked lambda expression to initialize an object as a function of template parameters
+
+is all of this excessively complex? dma allocation for example has several layers & classes
+
+friend classes
+
+never move function return value because return values are always temporaries

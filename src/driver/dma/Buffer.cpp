@@ -1,26 +1,48 @@
 #include "Buffer.h"
 
-#include "utils/logging.h"
+#include <utility>
 
 namespace nvme_driver::dma
 {
 
-Buffer::Buffer(iommu_ctx* iommu_context, size_t size) {
-    // allocate 1 or more pages of dma memory to store the queue's proper contents
-    logging::checkStatus(iommu_get_dmabuf(iommu_context, &raw, size, 0x0));
-}
-
-Buffer::~Buffer() {
-    iommu_put_dmabuf(&raw);
+Buffer::Buffer(Iova iova, std::byte* vaddr, uint32_t size, uint8_t size_class_idx)
+    : iova_{ iova },
+      vaddr_{ vaddr },
+      size_{ size },
+      size_class_idx_{ size_class_idx } {
 }
 
 Buffer::Buffer(Buffer&& other) noexcept
-    : raw{ std::exchange(other.raw, {}) } {
+    : iova_{ std::exchange(other.iova_, 0) },
+      vaddr_{ std::exchange(other.vaddr_, nullptr) },
+      size_{ std::exchange(other.size_, 0) },
+      size_class_idx_{ std::exchange(other.size_class_idx_, 0) } {
 }
 
 Buffer& Buffer::operator=(Buffer&& other) noexcept {
-    std::swap(raw, other.raw);
+    if (&other == this) return *this;
+    iova_           = std::exchange(other.iova_, 0);
+    vaddr_          = std::exchange(other.vaddr_, nullptr);
+    size_           = std::exchange(other.size_, 0);
+    size_class_idx_ = std::exchange(other.size_class_idx_, 0);
+
     return *this;
+}
+
+Iova Buffer::getIova() const {
+    return iova_;
+}
+
+std::byte* Buffer::getVaddr() const {
+    return vaddr_;
+}
+
+uint32_t Buffer::getSize() const {
+    return size_;
+}
+
+Buffer::operator bool() const noexcept {
+    return size_ != 0;
 }
 
 }

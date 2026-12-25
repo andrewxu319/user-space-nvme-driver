@@ -20,7 +20,7 @@ inline constexpr bool DebugBuild{ true };
 template <bool Debug = DebugBuild, typename... Args>
 requires (Debug)
 inline void debugLog(std::format_string<Args...> fstring, Args&&... args) {
-    std::println("{}", fstring.get());
+    std::println(fstring, std::forward<Args>(args)...);
 }
 
 template <bool Debug = DebugBuild>

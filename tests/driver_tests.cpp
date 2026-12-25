@@ -4,7 +4,8 @@
 #include "driver/NvmeDriver.h"
 #include "driver/SubmissionQueue.h"
 #include "driver/dma/Allocator.h"
-#include "driver/dma/BufferView.h"
+#include "driver/dma/Buffer.h"
+#include "runtime/Config.h"
 #include "runtime/Reactor.h"
 #include "utils/logging.h"
 
@@ -23,7 +24,7 @@ bool testFlush(const std::string& bdf) {
     NvmeDriver driver{ bdf };
     Qid cqid{ driver.addCq(32) };
     Qid sqid{ driver.addSq(32, cqid) };
-    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<512>>(2) };
+    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     auto cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Flush, Sqe::Psdt::Prp, false, false, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(cqe_req_handle_expected.has_value());
@@ -37,26 +38,26 @@ bool testWriteReadOneBlock(const std::string& bdf) {
     NvmeDriver driver{ bdf };
     Qid cqid{ driver.addCq(32) };
     Qid sqid{ driver.addSq(32, cqid) };
-    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<512>>(2) };
+    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     size_t lba{ driver.lba };
     uint16_t num_blocks{ 1 };
     // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
     size_t arr_size_bytes{ num_blocks * lba };
     size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
-    dma::BufferView wr_buf{ dma_allocator.allocate(arr_size_bytes) };
-    logging::checkCondition(wr_buf.size > 0);
-    dma::BufferView rd_buf{ dma_allocator.allocate(arr_size_bytes) };
-    logging::checkCondition(rd_buf.size > 0);
+    dma::Buffer wr_buf{ dma_allocator.allocate(arr_size_bytes) };
+    logging::checkCondition(wr_buf.getSize() > 0);
+    dma::Buffer rd_buf{ dma_allocator.allocate(arr_size_bytes) };
+    logging::checkCondition(rd_buf.getSize() > 0);
 
-    uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.vaddr) };
+    uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.getVaddr()) };
     std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
 
-    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.vaddr) };
+    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.getVaddr()) };
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     // send write request
-    auto wr_cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.iova, 0,
+    auto wr_cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.getIova(), 0,
                                                               1000, // slba lower 32 bits: "starting lba". arbitrary block number
                                                               0, // slba upper 32 bits
                                                               (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
@@ -68,7 +69,7 @@ bool testWriteReadOneBlock(const std::string& bdf) {
     logging::printCqe(wr_cqe);
 
     // send read request
-    auto rd_cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.iova, 0,
+    auto rd_cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.getIova(), 0,
                                                               1000, // slba lower 32 bits: "starting lba". arbitrary block number
                                                               0, // slba upper 32 bits
                                                               static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
@@ -86,7 +87,7 @@ bool testWriteReadMultiPage(const std::string& bdf) {
     NvmeDriver driver{ bdf };
     Qid cqid{ driver.addCq(32) };
     Qid sqid{ driver.addSq(32, cqid) };
-    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<65536>>(4) };
+    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 65536u }>>(std::array{ 4uz }) };
 
     size_t lba{ driver.lba };
     size_t page_size{ driver.device_page_size };
@@ -96,15 +97,15 @@ bool testWriteReadMultiPage(const std::string& bdf) {
     // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
     size_t arr_size_bytes{ num_blocks * lba };
     size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
-    dma::BufferView wr_buf{ dma_allocator.allocate(arr_size_bytes) };
-    logging::checkCondition(wr_buf.size > 0);
-    dma::BufferView rd_buf{ dma_allocator.allocate(arr_size_bytes) };
-    logging::checkCondition(rd_buf.size > 0);
+    dma::Buffer wr_buf{ dma_allocator.allocate(arr_size_bytes) };
+    logging::checkCondition(wr_buf.getSize() > 0);
+    dma::Buffer rd_buf{ dma_allocator.allocate(arr_size_bytes) };
+    logging::checkCondition(rd_buf.getSize() > 0);
 
-    uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.vaddr) };
+    uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.getVaddr()) };
     std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
 
-    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.vaddr) };
+    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.getVaddr()) };
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     // create prp lists for both buffers. put them in the prp2 fields. doing it like this because why not
@@ -117,18 +118,18 @@ bool testWriteReadMultiPage(const std::string& bdf) {
         }
     };
     //
-    dma::BufferView wr_prp_list_buf{ dma_allocator.allocate(page_size) };
-    logging::checkCondition(wr_prp_list_buf.size > 0);
-    std::array<Iova, num_pages - 1>* wr_prp_list{ new (wr_prp_list_buf.vaddr) std::array<Iova, num_pages - 1>{ } };
-    Iova wr_prp1{ wr_buf.iova };
-    Iova wr_prp2{ wr_prp_list_buf.iova };
+    dma::Buffer wr_prp_list_buf{ dma_allocator.allocate(page_size) };
+    logging::checkCondition(wr_prp_list_buf.getSize() > 0);
+    std::array<Iova, num_pages - 1>* wr_prp_list{ new (wr_prp_list_buf.getVaddr()) std::array<Iova, num_pages - 1>{ } };
+    Iova wr_prp1{ wr_buf.getIova() };
+    Iova wr_prp2{ wr_prp_list_buf.getIova() };
     fill_prp_list(*wr_prp_list, wr_prp1);
     //
-    dma::BufferView rd_prp_list_buf{ dma_allocator.allocate(page_size) };
-    logging::checkCondition(rd_prp_list_buf.size > 0);
-    std::array<Iova, num_pages - 1>* rd_prp_list{ new (rd_prp_list_buf.vaddr) std::array<Iova, num_pages - 1>{ } };
-    Iova rd_prp1{ rd_buf.iova };
-    Iova rd_prp2{ rd_prp_list_buf.iova };
+    dma::Buffer rd_prp_list_buf{ dma_allocator.allocate(page_size) };
+    logging::checkCondition(rd_prp_list_buf.getSize() > 0);
+    std::array<Iova, num_pages - 1>* rd_prp_list{ new (rd_prp_list_buf.getVaddr()) std::array<Iova, num_pages - 1>{ } };
+    Iova rd_prp1{ rd_buf.getIova() };
+    Iova rd_prp2{ rd_prp_list_buf.getIova() };
     fill_prp_list(*rd_prp_list, rd_prp1);
 
     // send write request
@@ -162,22 +163,22 @@ bool testAsync(const std::string& bdf) {
     NvmeDriver driver{ bdf };
     Qid cqid{ driver.addCq(32) };
     Qid sqid{ driver.addSq(32, cqid) };
-    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<512>>(2) };
+    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     size_t lba{ driver.lba };
     uint16_t num_blocks{ 1 };
     // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
     size_t arr_size_bytes{ num_blocks * lba };
     size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
-    dma::BufferView wr_buf{ dma_allocator.allocate(arr_size_bytes) };
-    logging::checkCondition(wr_buf.size > 0);
-    dma::BufferView rd_buf{ dma_allocator.allocate(arr_size_bytes) };
-    logging::checkCondition(rd_buf.size > 0);
+    dma::Buffer wr_buf{ dma_allocator.allocate(arr_size_bytes) };
+    logging::checkCondition(wr_buf.getSize() > 0);
+    dma::Buffer rd_buf{ dma_allocator.allocate(arr_size_bytes) };
+    logging::checkCondition(rd_buf.getSize() > 0);
 
-    uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.vaddr) };
+    uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.getVaddr()) };
     std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
 
-    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.vaddr) };
+    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.getVaddr()) };
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     // send write request
@@ -192,7 +193,7 @@ bool testAsync(const std::string& bdf) {
         }
     };
     Callback wr_callback{ Callback::make<wr_callback_lambda, const std::string_view>(&wr_ctx) };
-    auto wr_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.iova, 0,
+    auto wr_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.getIova(), 0,
                                                            1000, // slba lower 32 bits: "starting lba". arbitrary block number
                                                            0, // slba upper 32 bits
                                                            (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
@@ -212,7 +213,7 @@ bool testAsync(const std::string& bdf) {
         }
     };
     Callback rd_callback{ Callback::make<rd_callback_lambda, const std::string_view>(&rd_ctx) };
-    auto rd_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.iova, 0,
+    auto rd_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.getIova(), 0,
                                                            1000, // slba lower 32 bits: "starting lba". arbitrary block number
                                                            0, // slba upper 32 bits
                                                            static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
@@ -236,17 +237,17 @@ bool testSqFull(const std::string& bdf) {
     constexpr uint32_t depth{ 4 };
     Qid cqid{ driver.addCq(depth) };
     Qid sqid{ driver.addSq(depth, cqid) };
-    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<512>>(32) };
+    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 32uz }) };
 
     size_t lba{ driver.lba };
     uint16_t num_blocks{ 1 };
     // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
     size_t arr_size_bytes{ num_blocks * lba };
     size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
-    dma::BufferView rd_buf{ dma_allocator.allocate(arr_size_bytes) };
-    logging::checkCondition(rd_buf.size > 0);
+    dma::Buffer rd_buf{ dma_allocator.allocate(arr_size_bytes) };
+    logging::checkCondition(rd_buf.getSize() > 0);
 
-    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.vaddr) };
+    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.getVaddr()) };
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     int success_count{ };
@@ -274,7 +275,7 @@ bool testSqFull(const std::string& bdf) {
             }
         };
         Callback rd_callback{ Callback::make<rd_callback_lambda, int>(&output[i]) }; // ctx is the attempt #
-        auto rd_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.iova, 0,
+        auto rd_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.getIova(), 0,
                                                                1000, // slba lower 32 bits: "starting lba". arbitrary block number
                                                                0, // slba upper 32 bits
                                                                static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
@@ -306,17 +307,17 @@ bool testOrphan(const std::string& bdf) {
     constexpr uint32_t depth{ 4 };
     Qid cqid{ driver.addCq(depth) };
     Qid sqid{ driver.addSq(depth, cqid) };
-    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<512>>(2) };
+    auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     size_t lba{ driver.lba };
     uint16_t num_blocks{ 1 };
     // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
     size_t arr_size_bytes{ num_blocks * lba };
     size_t arr_size_elements{ arr_size_bytes / sizeof(uint32_t) };
-    dma::BufferView rd_buf{ dma_allocator.allocate(arr_size_bytes) };
-    logging::checkCondition(rd_buf.size > 0);
+    dma::Buffer rd_buf{ dma_allocator.allocate(arr_size_bytes) };
+    logging::checkCondition(rd_buf.getSize() > 0);
 
-    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.vaddr) };
+    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.getVaddr()) };
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     int success_count{ };
@@ -341,7 +342,7 @@ bool testOrphan(const std::string& bdf) {
             }
         };
         Callback rd_callback{ Callback::make<rd_callback_lambda, int>(&output[i]) }; // ctx is the attempt #
-        auto rd_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.iova, 0,
+        auto rd_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.getIova(), 0,
                                                                1000, // slba lower 32 bits: "starting lba". arbitrary block number
                                                                0, // slba upper 32 bits
                                                                static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0

@@ -32,7 +32,9 @@ public:
     void deallocate(Index node) noexcept;
     T& get(Index node) noexcept;
     const T& get(Index node) const noexcept;
+
     bool isFull() const noexcept;
+    Index getNumFree() const noexcept; // number of currently allocated objects
 
 private:
     Index ptrToIdx(T* ptr) const noexcept; // no safety checks!
@@ -43,14 +45,15 @@ private:
     static constexpr Index full_marker{ std::numeric_limits<Index>::max() };
 };
 
+// must put this here because AllocationPolicy needs to see full class before determining validity
 static_assert(AllocationPolicy<Pool<int, size_t>, int, size_t>);
 
 template <TriviallyAllocatable T, AllocatorIndex Index>
 Pool<T, Index>::Pool(Index capacity)
     : data_{ std::make_unique<Node[]>(capacity) },
       capacity_{ capacity },
-      freelist_{} {
-    for (Index i{}; i < capacity - 1; i++) {
+      freelist_{ } {
+    for (Index i{ }; i < capacity - 1; i++) {
         data_[i].next = i + 1;
     }
     data_[capacity - 1].next = full_marker;
@@ -90,6 +93,18 @@ T& Pool<T, Index>::get(Index node) noexcept {
 template <TriviallyAllocatable T, AllocatorIndex Index>
 const T& Pool<T, Index>::get(Index node) const noexcept {
     return data_[node].value;
+}
+
+template <TriviallyAllocatable T, AllocatorIndex Index>
+Index Pool<T, Index>::getNumFree() const noexcept {
+    // this is only used for testing / debugging, so i'm going to make this traverse the free list instead of adding an extra field to the class to track the number of free slots
+    Index count{ };
+    Index current{ freelist_ };
+    while (current != full_marker) {
+        count++;
+        current = data_[current].next;
+    }
+    return count;
 }
 
 template <TriviallyAllocatable T, AllocatorIndex Index>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "driver/dma/BufferView.h"
+#include "driver/dma/Buffer.h"
 #include "memory_allocators/AllocationPolicy.h"
 #include "utils/logging.h"
 #include "utils/sys.h"
@@ -27,13 +27,13 @@ public:
     Allocator& operator=(const Allocator& other)     = delete;
     Allocator& operator=(Allocator&& other) noexcept = delete;
 
-    template <size_t Size>
-    BufferView allocate() noexcept;
-    BufferView allocate(size_t size) noexcept;
+    template <uint32_t Size>
+    Buffer allocate() noexcept;
+    [[gnu::always_inline]] Buffer allocate(uint32_t size) noexcept; // add always_inline to try to make the compiler reuse the result of Policy::getSizeClassIdx() in Cache.h
 
-    template <size_t Size>
+    template <uint32_t Size>
     void deallocate(std::byte* vaddr) noexcept;
-    void deallocate(BufferView buffer) noexcept;
+    void deallocate(Buffer&& buffer) noexcept;
 
     Policy policy;
 
@@ -77,27 +77,31 @@ Allocator<Policy>::~Allocator() {
 }
 
 template <RangeAllocationPolicy Policy>
-template <size_t Size>
-BufferView Allocator<Policy>::allocate() noexcept {
-    MemoryRange memory_range{ policy.template allocate<Size>() };
+template <uint32_t Size>
+Buffer Allocator<Policy>::allocate() noexcept {
+    constexpr uint8_t size_class_idx{ Policy::getSizeClassIdx(Size) }; // get this at compile time instead of loading it in from buffer
+    constexpr uint32_t size_class{ Policy::size_classes[size_class_idx] }; // reduce template bloat by rounding up to nearest size for allocate() template
+    MemoryRange memory_range{ policy.template allocate<size_class>() };
     return { base_iova_ + memory_range.offset, base_vaddr_ + memory_range.offset, memory_range.size, memory_range.size_class_idx };
 }
 
 template <RangeAllocationPolicy Policy>
-BufferView Allocator<Policy>::allocate(size_t size) noexcept {
+Buffer Allocator<Policy>::allocate(uint32_t size) noexcept {
     MemoryRange memory_range{ policy.allocate(size) };
     return { base_iova_ + memory_range.offset, base_vaddr_ + memory_range.offset, memory_range.size, memory_range.size_class_idx };
 }
 
 template <RangeAllocationPolicy Policy>
-template <size_t Size>
+template <uint32_t Size>
 void Allocator<Policy>::deallocate(std::byte* vaddr) noexcept {
-    policy.deallocate<Size>(vaddr - base_vaddr_);
+    constexpr uint8_t size_class_idx{ Policy::getSizeClassIdx(Size) }; // get this at compile time instead of loading it in from buffer
+    constexpr uint32_t size_class{ Policy::size_classes[size_class_idx] }; // reduce template bloat by rounding up to nearest size for deallocate() template
+    policy.template deallocate<size_class>(vaddr - base_vaddr_);
 }
 
 template <RangeAllocationPolicy Policy>
-void Allocator<Policy>::deallocate(BufferView buffer) noexcept {
-    policy.deallocate(buffer);
+void Allocator<Policy>::deallocate(Buffer&& buffer) noexcept {
+    policy.deallocate({ static_cast<size_t>(buffer.vaddr_ - base_vaddr_), buffer.size_, buffer.size_class_idx_ });
 }
 
 }
