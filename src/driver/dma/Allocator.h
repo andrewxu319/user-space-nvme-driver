@@ -32,7 +32,7 @@ public:
     [[gnu::always_inline]] Buffer allocate(uint32_t size) noexcept; // add always_inline to try to make the compiler reuse the result of Policy::getSizeClassIdx() in Cache.h
 
     template <uint32_t Size>
-    void deallocate(std::byte* vaddr) noexcept;
+    void deallocate(Buffer&& buffer) noexcept;
     void deallocate(Buffer&& buffer) noexcept;
 
     Policy policy;
@@ -91,17 +91,17 @@ Buffer Allocator<Policy>::allocate(uint32_t size) noexcept {
     return { base_iova_ + memory_range.offset, base_vaddr_ + memory_range.offset, memory_range.size, memory_range.size_class_idx };
 }
 
+// we can really make this just take vaddr. that would go well with letting Cache and Allocator use the raw fields in Buffer without moving Buffer unnecessarily. it saves a instructions, but i'm not doing that here (yet?) for simplicity. see commehnt in Buffer.h. current code also makes things easier for ScopeBuffer since there's a unified interface with Cache
 template <RangeAllocationPolicy Policy>
 template <uint32_t Size>
-void Allocator<Policy>::deallocate(std::byte* vaddr) noexcept {
+void Allocator<Policy>::deallocate(Buffer&& buffer) noexcept {
     constexpr uint8_t size_class_idx{ Policy::getSizeClassIdx(Size) }; // get this at compile time instead of loading it in from buffer
     constexpr uint32_t size_class{ Policy::size_classes[size_class_idx] }; // reduce template bloat by rounding up to nearest size for deallocate() template
-    policy.template deallocate<size_class>(vaddr - base_vaddr_);
+    policy.template deallocate<size_class>(static_cast<size_t>(buffer.vaddr_ - base_vaddr_));
 }
 
 template <RangeAllocationPolicy Policy>
 void Allocator<Policy>::deallocate(Buffer&& buffer) noexcept {
     policy.deallocate({ static_cast<size_t>(buffer.vaddr_ - base_vaddr_), buffer.size_, buffer.size_class_idx_ });
 }
-
 }
