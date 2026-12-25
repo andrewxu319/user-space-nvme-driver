@@ -2,11 +2,14 @@ cmake_minimum_required(VERSION 3.19)
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Build type" FORCE)
+    set(SANITIZER_DEFAULT ON)
 endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(CMAKE_CXX_COMPILER "clang++" CACHE STRING "C++ compiler" FORCE)
+    set(SANITIZER_DEFAULT ON)
 elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(CMAKE_CXX_COMPILER "g++" CACHE STRING "C++ compiler" FORCE)
+    set(SANITIZER_DEFAULT OFF)
 endif()
 
 Project(UserSpaceNVMeDriver LANGUAGES CXX)
@@ -21,6 +24,22 @@ if(EMIT_ASM)
     set(asm_dir ${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/nvme_driver.dir)
     file(MAKE_DIRECTORY ${asm_dir})
     file(CREATE_LINK . ${asm_dir}/src SYMBOLIC)
+endif()
+
+option(ENABLE_SANITIZERS "Enable ASan and UBSan" ${SANITIZER_DEFAULT})
+if(ENABLE_SANITIZERS)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        set(SANITIZER_FLAGS
+            -fsanitize=address,undefined
+            -fno-omit-frame-pointer
+            -fno-sanitize-recover=all
+        )
+        add_compile_options(${SANITIZER_FLAGS} -g)
+        add_link_options(${SANITIZER_FLAGS})
+        message("Using ASan and UBSan")
+    else()
+        message(WARNING "ASan and UBSan not supported by compiler.")
+    endif()
 endif()
 
 find_package(PkgConfig REQUIRED)
