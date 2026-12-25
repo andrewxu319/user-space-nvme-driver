@@ -46,6 +46,7 @@ bool testWriteReadOneBlock(const std::string& bdf) {
     size_t lba{ driver.lba };
     uint16_t num_blocks{ 1 };
     // make sure for each buffer, dma buffer size >= num_blocks * lba, ESPECIALLY for rd_buf.raw. this prevents out of bounds writes. basically round up to the nearest lba from arr_size
+    // UPDATE: makeDmaAllocator() already checks this
     uint32_t arr_size_bytes{ num_blocks * static_cast<uint32_t>(lba) };
     uint32_t arr_size_elements{ arr_size_bytes / static_cast<uint32_t>(sizeof(uint32_t)) };
     dma::ScopedBuffer wr_buf{ arr_size_bytes, dma_allocator };
