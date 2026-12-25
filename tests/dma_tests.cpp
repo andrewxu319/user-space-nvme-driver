@@ -27,17 +27,18 @@ struct Op {
     static constexpr size_t invalid{ 0 }; // random value for dealloc_slot. definitely not the safest thing to do, but i dont want to overcomplicate it
 
     Opcode opcode;
-    uint32_t size;
-    uint8_t size_class_idx;
-    size_t dealloc_slot; // slot to deallocate from
-    bool use_templated_functions;
-    size_t allocator_free_exp; // expected # of free chunks in allocator
-    size_t cache_free_exp; // expected # of free chunks in allocator
-    bool failure_exp; // whether the allocation should fail due to running out of buffers
+    size_t latch_idx{ };
+    uint32_t size{ };
+    uint8_t size_class_idx{ };
+    size_t dealloc_slot{ }; // slot to deallocate from
+    bool use_templated_functions{ };
+    size_t allocator_free_exp{ }; // expected # of free chunks in allocator
+    size_t cache_free_exp{ }; // expected # of free chunks in allocator
+    bool failure_exp{ }; // whether the allocation should fail due to running out of buffers
 };
 
 template <Op op>
-bool testOp(auto& allocator, auto& cache, auto size_classes, std::optional<Buffer>& alloc_slot, std::optional<Buffer>& dealloc_slot) {
+bool testOp(auto& allocator, auto& cache, auto size_classes, auto& latches, std::optional<Buffer>& alloc_slot, std::optional<Buffer>& dealloc_slot) {
     if constexpr (op.opcode == Op::Opcode::Allocate) {
         if constexpr (op.use_templated_functions) {
             alloc_slot = std::move(cache.template allocate<op.size>());
@@ -91,6 +92,30 @@ bool testOps(auto& allocator, auto& cache, auto size_classes, auto& buffers_in_u
     return true;
 }
 
+template <typename... Arrs> // pack of Op arrays
+consteval size_t countLatches(const Arrs&... arrs) {
+    size_t count{ };
+    auto fn{
+        [&](const auto& arr) {
+            for (const Op& op : arr) {
+                count = std::max(op.latch_idx + 1, count);
+            }
+        }
+    };
+    (fn(arrs), ...);
+    return count;
+}
+
+template <size_t N>
+std::array<std::latch, N> makeLatches(size_t num_threads) {
+    auto makeLatch([&]<size_t>() { // template size_t to discard idx
+        return std::latch{ static_cast<std::ptrdiff_t>(num_threads) };
+    });
+    return [&]<size_t... idx>(std::index_sequence<idx...>) {
+        return std::array<std::latch, N>{ makeLatch.template operator()<idx>()... };
+    }(std::make_index_sequence<N>{ });
+}
+
 bool testCacheBasic(const std::string& bdf) {
     NvmeDriver driver{ bdf };
 
@@ -104,10 +129,11 @@ bool testCacheBasic(const std::string& bdf) {
     Cache<Policy, cache_capacities> cache{ allocator };
 
     static constexpr std::array ops{
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, false, 12, 3, false },
-        Op{ Op::Opcode::Allocate, 20, 1, Op::invalid, true, 12, 3, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 0, true, 12, 4, false },
-        Op{ Op::Opcode::Deallocate, 20, 1, 1, false, 12, 4 }
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, false, 12, 3, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 20, 1, Op::invalid, true, 12, 3, false },
+        Op{ Op::Opcode::Sync, 0 }, // just to check it works
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 0, true, 12, 4, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 20, 1, 1, false, 12, 4 }
     };
 
     std::array<std::optional<Buffer>, ops.size()> buffers_in_use{ };
@@ -127,66 +153,66 @@ bool testCacheEmptyFull(const std::string& bdf) {
     Cache<Policy, cache_capacities> cache{ allocator };
 
     static constexpr std::array ops{
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 12, 3, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 12, 2, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 12, 1, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 12, 0, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 8, 3, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 8, 2, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 8, 1, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 8, 0, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 4, 3, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 4, 2, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 4, 1, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 4, 0, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 0, 3, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 0, 2, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 0, 1, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 0, 0, false },
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 0, 0, true }, // full => failed
-        Op{ Op::Opcode::Deallocate, 2000, 0, 0, true, 0, 1, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 1, true, 0, 2, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 2, true, 0, 3, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 3, true, 0, 4, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 4, true, 0, 5, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 5, true, 0, 6, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 6, true, 0, 7, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 7, true, 0, 8, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 8, true, 1, 8, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 9, true, 2, 8, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 10, true, 3, 8, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 11, true, 4, 8, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 12, true, 5, 8, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 13, true, 6, 8, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 14, true, 7, 8, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 15, true, 8, 8, false }, // our dma code assumes no double frees
-        Op{ Op::Opcode::Allocate, 2000, 0, Op::invalid, true, 8, 7, false },
-        Op{ Op::Opcode::Deallocate, 2000, 0, 33, true, 8, 8, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 12, 3, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 12, 2, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 12, 1, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 12, 0, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 8, 3, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 8, 2, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 8, 1, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 8, 0, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 4, 3, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 4, 2, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 4, 1, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 4, 0, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 0, 3, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 0, 2, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 0, 1, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 0, 0, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 0, 0, true }, // full => failed
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 0, true, 0, 1, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 1, true, 0, 2, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 2, true, 0, 3, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 3, true, 0, 4, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 4, true, 0, 5, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 5, true, 0, 6, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 6, true, 0, 7, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 7, true, 0, 8, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 8, true, 1, 8, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 9, true, 2, 8, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 10, true, 3, 8, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 11, true, 4, 8, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 12, true, 5, 8, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 13, true, 6, 8, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 14, true, 7, 8, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 15, true, 8, 8, false }, // our dma code assumes no double frees
+        Op{ Op::Opcode::Allocate, Op::invalid, 2000, 0, Op::invalid, true, 8, 7, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 2000, 0, 33, true, 8, 8, false },
 
         // now check the other size class
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 7, 1, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 7, 0, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 5, 1, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 5, 0, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 3, 1, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 3, 0, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 1, 1, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 1, 0, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 0, 0, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 0, 0, true }, // full => failed
-        Op{ Op::Opcode::Deallocate, 512, 1, 35, true, 0, 1, false },
-        Op{ Op::Opcode::Deallocate, 512, 1, 36, true, 0, 2, false },
-        Op{ Op::Opcode::Deallocate, 512, 1, 37, true, 0, 3, false },
-        Op{ Op::Opcode::Deallocate, 512, 1, 38, true, 0, 4, false },
-        Op{ Op::Opcode::Deallocate, 512, 1, 39, true, 0, 5, false },
-        Op{ Op::Opcode::Deallocate, 512, 1, 40, true, 1, 5, false },
-        Op{ Op::Opcode::Deallocate, 512, 1, 41, true, 2, 5, false },
-        Op{ Op::Opcode::Deallocate, 512, 1, 42, true, 3, 5, false },
-        Op{ Op::Opcode::Deallocate, 512, 1, 43, true, 4, 5, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 4, 4, false },
-        Op{ Op::Opcode::Deallocate, 512, 1, 54, true, 4, 5, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 4, 4, false },
-        Op{ Op::Opcode::Allocate, 512, 1, Op::invalid, true, 4, 3, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 7, 1, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 7, 0, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 5, 1, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 5, 0, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 3, 1, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 3, 0, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 1, 1, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 1, 0, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 0, 0, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 0, 0, true }, // full => failed
+        Op{ Op::Opcode::Deallocate, Op::invalid, 512, 1, 35, true, 0, 1, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 512, 1, 36, true, 0, 2, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 512, 1, 37, true, 0, 3, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 512, 1, 38, true, 0, 4, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 512, 1, 39, true, 0, 5, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 512, 1, 40, true, 1, 5, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 512, 1, 41, true, 2, 5, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 512, 1, 42, true, 3, 5, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 512, 1, 43, true, 4, 5, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 4, 4, false },
+        Op{ Op::Opcode::Deallocate, Op::invalid, 512, 1, 54, true, 4, 5, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 4, 4, false },
+        Op{ Op::Opcode::Allocate, Op::invalid, 512, 1, Op::invalid, true, 4, 3, false },
         // keep the last 2 buffers to send some test commands. Allocator will free everything on destruction anyway
     };
 

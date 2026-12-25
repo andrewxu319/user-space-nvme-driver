@@ -47,7 +47,7 @@ run
 
 setup sudo ssh
 
-on boot, bind qemu nvme to vfio-pci (put the 2nd line in `.bashrc` maybe)
+on boot, bind qemu nvme to vfio-pci (put the 2nd line in `.bashrc` maybe. EDIT: that didn't work. need to somehow get line 2 to run on every boot)
 ```
 sudo apt install driverctl
 sudo driverctl set-override 0000:00:03.0 vfio-pci
