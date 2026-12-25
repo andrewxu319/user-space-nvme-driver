@@ -114,8 +114,11 @@ consteval size_t countLatches(const Arrs&... arrs) {
 
 template <size_t N>
 std::array<std::latch, N> makeLatches(size_t num_threads) {
+    auto makeLatch([&]<size_t>() { // template size_t to discard idx
+        return std::latch{ static_cast<std::ptrdiff_t>(num_threads) };
+    });
     return [&]<size_t... idx>(std::index_sequence<idx...>) {
-        return std::array<std::latch, N>{ ((void)idx, std::latch{ static_cast<std::ptrdiff_t>(num_threads) })... }; // do this weird thing so idx... doesnt go unused
+        return std::array<std::latch, N>{ makeLatch.template operator()<idx>()... };
     }(std::make_index_sequence<N>{ });
 }
 
