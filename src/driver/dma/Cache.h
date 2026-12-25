@@ -139,7 +139,7 @@ void Cache<Policy, Capacities>::deallocate(Buffer&& buffer) noexcept {
     assert(size_class_idx == buffer.size_class_idx_);
 
     if constexpr (Capacities[size_class_idx] == 0) {
-        return allocator_.template deallocate<size_class>(buffer.vaddr_);
+        return allocator_.template deallocate<size_class>(std::move(buffer));
     }
 
     constexpr size_t base_idx{ size_class_base_indices_[size_class_idx] };
@@ -147,7 +147,7 @@ void Cache<Policy, Capacities>::deallocate(Buffer&& buffer) noexcept {
 
     if (top == base_idx + Capacities[size_class_idx]) {
         // cache full
-        allocator_.template deallocate<size_class>(buffer.vaddr_);
+        allocator_.template deallocate<size_class>(std::move(buffer));
     } else {
         data_[top] = std::move(buffer);
         top++;
