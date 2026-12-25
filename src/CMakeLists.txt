@@ -6,4 +6,5 @@ target_link_libraries(nvme_driver PUBLIC PkgConfig::libvfn)
 
 add_subdirectory(memory_allocators)
 add_subdirectory(driver)
+add_subdirectory(runtime)
 add_subdirectory(utils)

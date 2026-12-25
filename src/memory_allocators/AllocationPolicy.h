@@ -29,6 +29,7 @@ concept AllocationPolicy = TriviallyAllocatable<T> && AllocatorHandle<Handle> &&
     { p.get(handle) } noexcept -> std::same_as<T&>;
     { p_const.get(handle) } noexcept -> std::same_as<const T&>;
     { p_const.isFull() } noexcept -> std::same_as<bool>;
+    { p_const.getNumFree() } noexcept -> std::same_as<Handle>;
 };
 
 struct MemoryRange {
@@ -44,15 +45,29 @@ struct MemoryRange {
 };
 static_assert(AllocatorHandle<MemoryRange>);
 
-constexpr size_t arbitrary_size{ 100 };
+constexpr uint32_t arbitrary_size{ 100 };
 
 template <typename P>
-concept RangeAllocationPolicy = requires(P& p, uint32_t size, MemoryRange memory_range) {
+concept RangeAllocationPolicy = requires(P& p, uint32_t size, uint8_t size_class_idx, MemoryRange memory_range) {
+    { p.getSizeClassIdx(arbitrary_size) } noexcept -> std::same_as<uint8_t>; // TODO: check it's constexpr
     { p.template allocate<arbitrary_size>() } noexcept -> std::same_as<MemoryRange>;
     { p.allocate(size) } noexcept -> std::same_as<MemoryRange>;
     { p.template deallocate<arbitrary_size>(memory_range.offset) } noexcept -> std::same_as<void>;
     { p.deallocate(memory_range) } noexcept -> std::same_as<void>;
+    { p.getNumFree(size_class_idx) } noexcept -> std::same_as<size_t>;
     requires std::same_as<decltype(p.capacity), size_t>;
+
+    // check that num_sizes_classes is a constexpr uint8_t
+    requires std::same_as<std::remove_cv_t<decltype(P::num_size_classes)>, uint8_t>;
+    typename std::integral_constant<uint8_t, P::num_size_classes>;
+
+    // same but for largest_size_class
+    requires std::same_as<std::remove_cv_t<decltype(P::largest_size_class)>, uint32_t>;
+    typename std::integral_constant<uint32_t, P::largest_size_class>;
+
+    // same but for size_classes
+    requires std::same_as<std::remove_cv_t<decltype(P::size_classes)>, std::array<uint32_t, P::num_size_classes>>;
+    typename std::integral_constant<std::array<uint32_t, P::num_size_classes>, P::size_classes>;
 };
 
 }

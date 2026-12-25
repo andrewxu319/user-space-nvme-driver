@@ -1,1 +1,1 @@
-target_sources(nvme_driver PRIVATE Buffer.cpp)
+target_sources(nvme_driver PRIVATE Buffer.cpp OwningBuffer.cpp)
