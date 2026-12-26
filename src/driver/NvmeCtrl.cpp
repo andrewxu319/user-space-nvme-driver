@@ -12,8 +12,8 @@ namespace nvme_driver
 
 // rewrite of nvme_init()
 NvmeCtrl::NvmeCtrl(const std::string& bdf)
-    : raw_{},
-      admin_queue_mutex_{} {
+    : raw_{ },
+      admin_queue_mutex_{ } {
     logging::checkStatus(nvme_ctrl_init(&raw_, bdf.c_str(), nullptr));
 
     // make sure to call destructor on exception, because destructor doesn't run if constructor throws
@@ -41,7 +41,7 @@ NvmeCtrl::NvmeCtrl(const std::string& bdf)
         raw_.config.nsqa = std::min(raw_.opts.nsqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NSQR))); // num sq's allocated & requested
         raw_.config.ncqa = std::min(raw_.opts.ncqr, static_cast<int>(NVME_FIELD_GET(cqe.dw0, FEAT_NRQS_NCQR))); // num cq's allocated & requested
 
-        __autovar_s(iommu_dmabuf) buffer{};
+        __autovar_s(iommu_dmabuf) buffer{ };
         logging::checkStatus(iommu_get_dmabuf(context, &buffer, NVME_IDENTIFY_DATA_SIZE, IOMMU_MAP_EPHEMERAL));
 
         cmd.identify = (struct nvme_cmd_identify){

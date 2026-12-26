@@ -5,6 +5,7 @@
 #include "driver/RequestHandle.h"
 #include "memory_allocators/Pool.h"
 
+#include <expected>
 #include <optional>
 
 namespace nvme_driver
@@ -12,29 +13,35 @@ namespace nvme_driver
 
 class CompletionQueue;
 
-class SubmissionQueue {
+class SubmissionQueue : public Queue<IoSqe> {
 public:
     SubmissionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_t doorbell_stride, CompletionQueue& cq);
-    ~SubmissionQueue();
-    SubmissionQueue(const SubmissionQueue& other)                = delete;
-    SubmissionQueue(SubmissionQueue&& other) noexcept            = delete;
-    SubmissionQueue& operator=(const SubmissionQueue& other)     = delete;
-    SubmissionQueue& operator=(SubmissionQueue&& other) noexcept = delete;
+
+    enum class Status {
+        Success,
+        Full,
+        Timeout
+    };
+
+    std::expected<Cqe, Status> submitIoCmdSync(const IoSqe& cmd, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
+    std::expected<RequestHandle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback); // maybe add deadlines later, but don't see a need now (ane might be too complex)
+    uint32_t poll(uint32_t limit = std::numeric_limits<uint32_t>::max());
+    void deallocate(Request& req);
+
+    CompletionQueue& cq;
+
+private:
+    friend class CompletionQueue;
 
     std::optional<RequestHandle> post(const IoSqe& sqe, Callback callback = Callback::nop); // push to queue, but dont notify controller yet
     bool ringDoorbell();
-    void deallocate(Request& req);
     void complete(const Cqe& cqe);
 
-    Queue<IoSqe> queue;
-    const CompletionQueue& cq;
-
-private:
     Pool<Request, uint32_t> in_flight_;
     uint32_t tail_;
     uint32_t published_tail_; // 1 + last published entry. where the next entry goes. purpose: avoid redundant doorbell writes
     uint32_t depth_;
-    uint32_t occupancy_;
+    uint32_t num_free_;
 };
 
 }

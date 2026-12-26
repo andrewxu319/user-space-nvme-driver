@@ -163,3 +163,37 @@ friend classes
 never move function return value because return values are always temporaries
 
 array of structs for preventing false sharing (each struct can be accessed by a separate thread independently; one lock per thread)
+
+clang crash
+
+making sq & cq raii wrappers with:
+- makeSq & makeCq in NvmeDriver as the only construction mechanisms
+- make constructors private & friend NvmeDriver
+- make Queue private w/ getters for qid and capacity
+Queue doesn't really need to be included in sq & cq through composition. inheritance is fine too. no significant differences
+spamming friend classes
+and raii wrappers
+expose sq & cq to application. probably makes things more configurable. and makes more sense in terms of raii and handing out sqs & cqs
+
+we could also put qid's in raii classes and move them but that's frankly overkill
+
+cq keeps an array of sq's, but when sq gets moved, this needs to be updated somehow
+
+READING ASAN OUTPUTS
+- stack trace, obviously
+consider this
+```
+  This frame has 3 object(s):
+    [64, 192) 'ref.tmp' (line 76) <== Memory access at offset 180 is inside this variable
+    [224, 232) 'l' (line 69)
+    [256, 272) 'ref.tmp' (line 70)
+```
+`ref.tmp` means memory not owned by anyone. first line is who owns the memory. the other two lines are its neighbors in the stack frame (so not too relevant in most cases)
+the object (in this case a `SubmissionQueue`) starts at address 64 & ends at 192. offset 180 is 180-64=116 bytes into the variable
+`Queue`'s cache line alignment makes the object's fields reside at the END of the memory it occupies
+- padded size is 128 bytes, evident as the occupies offsets 64 to 192
+- `std::hardware_destructive_interference_size` is 64, but the fields exceed 64, so the whole object takes 2 cache lines
+- and the fields get stored at the end of the 128 bytes
+
+queues made movable => each queue originally kept pointers/references to other queues. this gets much more complicated with moving...
+- put queues in `unique_ptr`'s... extra indirection

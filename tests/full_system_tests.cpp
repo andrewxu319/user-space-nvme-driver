@@ -27,7 +27,7 @@ bool testReactorsAndDma(const std::string& bdf) {
     RingChannel ring_channel{ reactor.makeRingChannel() }; // give the worker a channel into the reactor's ring buffer
     reactor.start();
 
-    std::jthread worker_0{
+    std::jthread workerf_0{
         [channel = std::move(sq_channel)] {
             DmaCache dma_cache{ dma_allocator.makeCache() };
             channel.submit(/* ... */);

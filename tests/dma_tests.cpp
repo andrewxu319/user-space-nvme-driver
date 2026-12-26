@@ -8,7 +8,9 @@
 #include "driver/dma/ScopedBuffer.h"
 #include "utils/logging.h"
 
+#include <cstddef>
 #include <execution>
+#include <latch>
 #include <ranges>
 #include <thread>
 #include <utility>
@@ -21,7 +23,8 @@ namespace nvme_driver::testing::dma
 struct Op {
     enum class Opcode {
         Allocate,
-        Deallocate
+        Deallocate,
+        Sync
     };
 
     static constexpr size_t invalid{ 0 }; // random value for dealloc_slot. definitely not the safest thing to do, but i dont want to overcomplicate it
@@ -37,8 +40,9 @@ struct Op {
     bool failure_exp{ }; // whether the allocation should fail due to running out of buffers
 };
 
-template <Op op>
+template <Op op_param>
 bool testOp(auto& allocator, auto& cache, auto size_classes, auto& latches, std::optional<Buffer>& alloc_slot, std::optional<Buffer>& dealloc_slot) {
+    static constexpr Op op{ op_param };
     if constexpr (op.opcode == Op::Opcode::Allocate) {
         if constexpr (op.use_templated_functions) {
             alloc_slot = std::move(cache.template allocate<op.size>());
@@ -56,13 +60,16 @@ bool testOp(auto& allocator, auto& cache, auto size_classes, auto& latches, std:
             // check allocation size
             logging::checkCondition(alloc_slot->getSize() == size_classes[op.size_class_idx]);
         }
-    } else {
+    } else if constexpr (op.opcode == Op::Opcode::Deallocate) {
         if constexpr (op.use_templated_functions) {
             cache.template deallocate<op.size>(std::move(*dealloc_slot));
         } else {
             cache.deallocate(std::move(*dealloc_slot));
         }
         dealloc_slot = std::nullopt;
+    } else {
+        latches[op.latch_idx].arrive_and_wait();
+        return true;
     }
 
     size_t allocator_free_actual{ allocator.policy.getNumFree(op.size_class_idx) };
@@ -74,13 +81,13 @@ bool testOp(auto& allocator, auto& cache, auto size_classes, auto& latches, std:
 }
 
 template <std::array ops>
-bool testOps(auto& allocator, auto& cache, auto size_classes, auto& buffers_in_use) { // pass buffer_in_use so we can test using those buffers to send commands
+bool testOps(auto& allocator, auto& cache, auto size_classes, auto& buffers_in_use, auto& latches) { // pass buffer_in_use so we can test using those buffers to send commands
     // compiler deduces <size_t... idx> from the runtime arguments, which in turn come from std::make_index_sequence
     // common pattern---use immediately invoked lambda expression to initialize an object as a function of template parameters
     // loop doesnt work because ops[idx] is used as a template argument
     std::array<bool, ops.size()> results{ [&]<size_t... idx>(std::index_sequence<idx...>) {
         return std::array<bool, ops.size()>{
-            testOp<ops[idx]>(allocator, cache, size_classes, buffers_in_use[idx], buffers_in_use[ops[idx].dealloc_slot])...
+            testOp<ops[idx]>(allocator, cache, size_classes, latches, buffers_in_use[idx], buffers_in_use[ops[idx].dealloc_slot])...
         };
     }(std::make_index_sequence<ops.size()>{ }) };
     for (size_t i{ }; i < results.size(); i++) {
@@ -124,6 +131,7 @@ bool testCacheBasic(const std::string& bdf) {
     constexpr std::array<size_t, num_size_classes> allocator_capacities{ 16uz, 16uz };
     constexpr std::array<size_t, num_size_classes> cache_capacities{ 8uz, 8uz };
     using Policy = SegregatedPool<size_classes>;
+    constexpr size_t num_threads{ 1 };
 
     Allocator allocator{ driver.makeDmaAllocator<Policy>(allocator_capacities) };
     Cache<Policy, cache_capacities> cache{ allocator };
@@ -137,7 +145,8 @@ bool testCacheBasic(const std::string& bdf) {
     };
 
     std::array<std::optional<Buffer>, ops.size()> buffers_in_use{ };
-    return testOps<ops>(allocator, cache, size_classes, buffers_in_use);
+    auto latches{ makeLatches<countLatches(ops)>(num_threads) };
+    return testOps<ops>(allocator, cache, size_classes, buffers_in_use, latches);
 }
 
 bool testCacheEmptyFull(const std::string& bdf) {
@@ -148,6 +157,7 @@ bool testCacheEmptyFull(const std::string& bdf) {
     constexpr std::array<size_t, num_size_classes> allocator_capacities{ 16uz, 9uz }; // see if it works when capacities is not a power of 2
     constexpr std::array<size_t, num_size_classes> cache_capacities{ 8uz, 5uz };
     using Policy = SegregatedPool<size_classes>;
+    constexpr size_t num_threads{ 1 };
 
     Allocator allocator{ driver.makeDmaAllocator<Policy>(allocator_capacities) };
     Cache<Policy, cache_capacities> cache{ allocator };
@@ -217,12 +227,13 @@ bool testCacheEmptyFull(const std::string& bdf) {
     };
 
     std::array<std::optional<Buffer>, ops.size()> buffers_in_use{ };
-    logging::checkCondition(testOps<ops>(allocator, cache, size_classes, buffers_in_use));
+    auto latches{ makeLatches<countLatches(ops)>(num_threads) }; // this will be empty
+    logging::checkCondition(testOps<ops>(allocator, cache, size_classes, buffers_in_use, latches));
 
     /////////////////////////////////////////////////////
     // copied from testing::driver::testWriteReadOneBlock
-    Qid cqid{ driver.addCq(32) };
-    Qid sqid{ driver.addSq(32, cqid) };
+    CqHandle cq{ *driver.makeCq(32) };
+    SqHandle sq{ *driver.makeSq(32, cq) };
 
     constexpr uint32_t num_blocks{ 1 };
     constexpr uint32_t arr_size_bytes{ 512 };
@@ -239,24 +250,24 @@ bool testCacheEmptyFull(const std::string& bdf) {
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     // send write request
-    auto wr_cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
-                                                              1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                              0, // slba upper 32 bits
-                                                              (num_blocks - 1) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
-                                                              0, 0, 0 },
-                                                            sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    auto wr_cqe_req_handle_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
+                                                           1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                           0, // slba upper 32 bits
+                                                           (num_blocks - 1) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
+                                                           0, 0, 0 },
+                                                         std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(wr_cqe_req_handle_expected.has_value());
     const Cqe& wr_cqe{ *wr_cqe_req_handle_expected };
     logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(wr_cqe);
 
     // send read request
-    auto rd_cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
-                                                              1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                              0, // slba upper 32 bits
-                                                              num_blocks - 1, // nlb = num_blocks - 1, fua = 0, lr = 0
-                                                              0, 0, 0 },
-                                                            sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    auto rd_cqe_req_handle_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
+                                                           1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                           0, // slba upper 32 bits
+                                                           num_blocks - 1, // nlb = num_blocks - 1, fua = 0, lr = 0
+                                                           0, 0, 0 },
+                                                         std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(rd_cqe_req_handle_expected.has_value());
     const Cqe& rd_cqe{ *rd_cqe_req_handle_expected };
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
@@ -264,5 +275,4 @@ bool testCacheEmptyFull(const std::string& bdf) {
 
     return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
 }
-
 }

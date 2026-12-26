@@ -13,11 +13,12 @@ namespace nvme_driver
 
 NvmeDriver::NvmeDriver(const std::string& bdf)
     : ctrl_{ bdf },
-      cqs_{},
-      sqs_{},
-      queues_state_mutex_{},
-      curr_cqid_{ 1 },
-      curr_sqid_{ 1 } {
+      cqs_{ },
+      sqs_{ },
+      cqids_{ config::max_num_queues },
+      sqids_{ config::max_num_queues },
+      cqs_mutex_{ },
+      sqs_mutex_{ } {
     static_assert(std::endian::native == std::endian::little);
 
     lba = 512;
@@ -45,70 +46,101 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
     uint64_t mps_min{ 1ULL << (12 + NVME_FIELD_GET(cap, CAP_MPSMIN)) };
     uint64_t mps_max{ 1ULL << (12 + NVME_FIELD_GET(cap, CAP_MPSMAX)) };
     logging::checkCondition(device_page_size >= mps_min && device_page_size <= mps_max);
+
+    sqids_.allocate(); // get qid 0
+    cqids_.allocate(); // get qid 0
 }
 
-// todo: full status code
-Qid NvmeDriver::addCq(uint32_t depth) {
-    std::scoped_lock l{ queues_state_mutex_ };
-    if (curr_cqid_ == cqs_.size()) return 0;
-    logging::checkCondition(!cqs_[curr_cqid_].has_value());
-    cqs_[curr_cqid_].emplace(ctrl_, curr_cqid_, depth, doorbell_stride_);
-    curr_cqid_++;
-    return curr_cqid_ - 1;
+std::optional<CqHandle> NvmeDriver::makeCq(uint32_t depth) {
+    Qid cqid;
+    {
+        std::scoped_lock l{ cqs_mutex_ };
+        cqid = cqids_.allocate().second;
+    }
+    assert(cqid > 0);
+    if (cqid == cqids_.full_marker) {
+        return std::nullopt;
+    }
+
+    static constexpr std::optional<uint16_t> interrupt_vector{ std::nullopt }; // maybe implement later
+    cqs_[cqid].emplace(ctrl_, cqid, depth, doorbell_stride_, interrupt_vector);
+    CompletionQueue& cq{ *cqs_[cqid] };
+
+    nvme_cmd cmd{ .create_cq{
+        .opcode = NVME_ADMIN_CREATE_CQ,
+        .prp1   = cq.getDmaBufIova(),
+        .qid    = cqid,
+        .qsize  = static_cast<uint16_t>(depth - 1),
+        .qflags = static_cast<uint16_t>(NVME_Q_PC | (interrupt_vector ? NVME_CQ_IEN : 0x0)),
+        .iv     = interrupt_vector.value_or(0),
+    } };
+    ctrl_.sendAdminCommand(cmd);
+
+    // can't use make_optional because constructor is private => std::optional can't call it
+    // return value is a temporary => goes in move constructor automatically
+    return CqHandle{ cq, *this };
 }
 
-Qid NvmeDriver::addSq(uint32_t depth, Qid cqid) {
-    std::scoped_lock l{ queues_state_mutex_ };
-    if (curr_sqid_ == sqs_.size()) return 0;
-    logging::checkCondition(!sqs_[curr_sqid_].has_value());
-    logging::checkCondition(cqs_[cqid].has_value());
+std::optional<SqHandle> NvmeDriver::makeSq(uint32_t depth, CqHandle& cq_handle) {
+    assert(cq_handle && "Invalid CQ handle!");
+    if (!cq_handle) {
+        return std::nullopt;
+    }
 
-    sqs_[curr_sqid_].emplace(ctrl_, curr_sqid_, depth, doorbell_stride_, *cqs_[cqid]);
-    curr_sqid_++;
-    return curr_sqid_ - 1;
-}
-
-std::expected<Cqe, NvmeDriver::Status> NvmeDriver::submitIoCmdSync(const IoSqe& cmd, Qid sqid, std::chrono::steady_clock::time_point deadline) {
+    Qid sqid;
+    {
+        std::scoped_lock l{ sqs_mutex_ };
+        sqid = sqids_.allocate().second;
+    }
     assert(sqid > 0);
+    if (sqid == sqids_.full_marker) {
+        return std::nullopt;
+    }
 
+    sqs_[sqid].emplace(ctrl_, sqid, depth, doorbell_stride_, *cq_handle);
     SubmissionQueue& sq{ *sqs_[sqid] };
-    auto req_handle_opt{ sq.post(cmd) };
-    if (!req_handle_opt) {
-        return std::unexpected(Status::Full);
-    }
-    sq.ringDoorbell();
+    nvme_cmd cmd{ .create_sq{
+        .opcode = NVME_ADMIN_CREATE_SQ,
+        .prp1   = sq.getDmaBufIova(),
+        .qid    = sqid,
+        .qsize  = static_cast<uint16_t>(depth - 1),
+        .qflags = NVME_Q_PC,
+        .cqid   = cq_handle->getQid() } };
+    ctrl_.sendAdminCommand(cmd);
 
-    CompletionQueue& cq{ *cqs_[sq.cq.queue.qid] }; // go thru cqs_ to get a non-const reference
-    Request& req{ *req_handle_opt->req };
-
-    while (req.state != Request::State::Callback && req.state != Request::State::Zombie) [[unlikely]] { // possible todo: which to short circuit?
-        assert(req.state != Request::State::Orphan); // orphan only reachable after req goes out of scope
-        cq.reap();
-        // if (std::chrono::steady_clock::now() >= deadline) [[unlikely]] {
-        //     return std::unexpected(Status::Timeout);
-        // }
-    }
-
-    return req.cqe;
+    // can't do rvo because constructor is private => std::optional can't call it
+    // return value is a temporary => goes in move constructor automatically
+    return SqHandle{ sq, *this };
 }
 
-std::expected<RequestHandle, NvmeDriver::Status> NvmeDriver::submitIoCmdAsync(const IoSqe& cmd, Callback callback, Qid sqid) {
-    assert(sqid > 0);
+void NvmeDriver::destroyCq(Qid qid) {
+    nvme_cmd cmd{
+        .delete_q{
+            .opcode = NVME_ADMIN_DELETE_CQ,
+            .qid    = qid,
+        }
+    };
+    ctrl_.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
 
-    SubmissionQueue& sq{ *sqs_[sqid] };
-    auto req_handle_opt{ sq.post(cmd, callback) };
-    if (!req_handle_opt) {
-        return std::unexpected(Status::Full);
-    }
-    sq.ringDoorbell();
+    cqs_[qid] = std::nullopt;
 
-    return std::move(*req_handle_opt);
+    std::scoped_lock l{ cqs_mutex_ };
+    cqids_.deallocate(qid);
 }
 
-// TODO: prevent reentrant calls (callback calling poll())
-// maybe also have timeouts
-uint32_t NvmeDriver::poll(Qid cqid, uint32_t limit) {
-    return cqs_[cqid]->reap(limit);
+void NvmeDriver::destroySq(Qid qid) {
+    nvme_cmd cmd{
+        .delete_q{
+            .opcode = NVME_ADMIN_DELETE_SQ,
+            .qid    = qid,
+        }
+    };
+    ctrl_.sendAdminCommand(cmd); // exception in destructor is fine because implicit noexcept prevents exception from propagating => immediately terminate
+
+    sqs_[qid] = std::nullopt;
+
+    std::scoped_lock l{ sqs_mutex_ };
+    sqids_.deallocate(qid);
 }
 
 }

@@ -1,8 +1,6 @@
 #include "driver_tests.h"
 
-#include "driver/CompletionQueue.h"
 #include "driver/NvmeDriver.h"
-#include "driver/SubmissionQueue.h"
 #include "driver/dma/Allocator.h"
 #include "driver/dma/ScopedBuffer.h"
 #include "runtime/Config.h"
@@ -25,11 +23,11 @@ namespace nvme_driver::testing::driver
 
 bool testFlush(const std::string& bdf) {
     NvmeDriver driver{ bdf };
-    Qid cqid{ driver.addCq(32) };
-    Qid sqid{ driver.addSq(32, cqid) };
+    CqHandle cq{ *driver.makeCq(32) };
+    SqHandle sq{ *driver.makeSq(32, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
-    auto cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Flush, Sqe::Psdt::Prp, false, false, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    auto cqe_req_handle_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Flush, Sqe::Psdt::Prp, false, false, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(cqe_req_handle_expected.has_value());
 
     const Cqe& cqe{ *cqe_req_handle_expected };
@@ -39,8 +37,8 @@ bool testFlush(const std::string& bdf) {
 
 bool testWriteReadOneBlock(const std::string& bdf) {
     NvmeDriver driver{ bdf };
-    Qid cqid{ driver.addCq(32) };
-    Qid sqid{ driver.addSq(32, cqid) };
+    CqHandle cq{ *driver.makeCq(32) };
+    SqHandle sq{ *driver.makeSq(32, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     size_t lba{ driver.lba };
@@ -61,24 +59,24 @@ bool testWriteReadOneBlock(const std::string& bdf) {
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     // send write request
-    auto wr_cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
-                                                              1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                              0, // slba upper 32 bits
-                                                              (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
-                                                              0, 0, 0 },
-                                                            sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    auto wr_cqe_req_handle_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
+                                                           1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                           0, // slba upper 32 bits
+                                                           (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
+                                                           0, 0, 0 },
+                                                         std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(wr_cqe_req_handle_expected.has_value());
     const Cqe& wr_cqe{ *wr_cqe_req_handle_expected };
     logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(wr_cqe);
 
     // send read request
-    auto rd_cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
-                                                              1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                              0, // slba upper 32 bits
-                                                              static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
-                                                              0, 0, 0 },
-                                                            sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    auto rd_cqe_req_handle_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
+                                                           1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                           0, // slba upper 32 bits
+                                                           static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+                                                           0, 0, 0 },
+                                                         std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(rd_cqe_req_handle_expected.has_value());
     const Cqe& rd_cqe{ *rd_cqe_req_handle_expected };
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
@@ -89,8 +87,8 @@ bool testWriteReadOneBlock(const std::string& bdf) {
 
 bool testWriteReadMultiPage(const std::string& bdf) {
     NvmeDriver driver{ bdf };
-    Qid cqid{ driver.addCq(32) };
-    Qid sqid{ driver.addSq(32, cqid) };
+    CqHandle cq{ *driver.makeCq(32) };
+    SqHandle sq{ *driver.makeSq(32, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 65536u }>>(std::array{ 4uz }) };
 
     size_t lba{ driver.lba };
@@ -137,24 +135,24 @@ bool testWriteReadMultiPage(const std::string& bdf) {
     fill_prp_list(*rd_prp_list, rd_prp1);
 
     // send write request
-    auto wr_cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_prp1, wr_prp2,
-                                                              1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                              0, // slba upper 32 bits
-                                                              (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
-                                                              0, 0, 0 },
-                                                            sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    auto wr_cqe_req_handle_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_prp1, wr_prp2,
+                                                           1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                           0, // slba upper 32 bits
+                                                           (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
+                                                           0, 0, 0 },
+                                                         std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(wr_cqe_req_handle_expected.has_value());
     const Cqe& wr_cqe{ *wr_cqe_req_handle_expected };
     logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(wr_cqe);
 
     // send read request
-    auto rd_cqe_req_handle_expected{ driver.submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_prp1, rd_prp2,
-                                                              1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                              0, // slba upper 32 bits
-                                                              static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
-                                                              0, 0, 0 },
-                                                            sqid, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+    auto rd_cqe_req_handle_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_prp1, rd_prp2,
+                                                           1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                           0, // slba upper 32 bits
+                                                           static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+                                                           0, 0, 0 },
+                                                         std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(rd_cqe_req_handle_expected.has_value());
     const Cqe& rd_cqe{ *rd_cqe_req_handle_expected };
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
@@ -165,8 +163,8 @@ bool testWriteReadMultiPage(const std::string& bdf) {
 
 bool testAsync(const std::string& bdf) {
     NvmeDriver driver{ bdf };
-    Qid cqid{ driver.addCq(32) };
-    Qid sqid{ driver.addSq(32, cqid) };
+    CqHandle cq{ *driver.makeCq(32) };
+    SqHandle sq{ *driver.makeSq(32, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     size_t lba{ driver.lba };
@@ -197,12 +195,12 @@ bool testAsync(const std::string& bdf) {
         }
     };
     Callback wr_callback{ Callback::make<wr_callback_lambda, const std::string_view>(&wr_ctx) };
-    auto wr_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
-                                                           1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                           0, // slba upper 32 bits
-                                                           (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
-                                                           0, 0, 0 },
-                                                         wr_callback, sqid) };
+    auto wr_req_handle_expected{ sq->submitIoCmdAsync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
+                                                        1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                        0, // slba upper 32 bits
+                                                        (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
+                                                        0, 0, 0 },
+                                                      wr_callback) };
     logging::checkCondition(wr_req_handle_expected.has_value());
 
     // send read request
@@ -217,19 +215,20 @@ bool testAsync(const std::string& bdf) {
         }
     };
     Callback rd_callback{ Callback::make<rd_callback_lambda, const std::string_view>(&rd_ctx) };
-    auto rd_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
-                                                           1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                           0, // slba upper 32 bits
-                                                           static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
-                                                           0, 0, 0 },
-                                                         rd_callback, sqid) };
+    auto rd_req_handle_expected{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
+                                                        1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                        0, // slba upper 32 bits
+                                                        static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+                                                        0, 0, 0 },
+                                                      rd_callback) };
     logging::checkCondition(rd_req_handle_expected.has_value());
 
     std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for commands to complete
 
     uint32_t reaped{ };
     while (reaped < 2) {
-        reaped += driver.poll(cqid, 2);
+        reaped += sq->poll();
+        ;
     }
 
     return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
@@ -239,8 +238,8 @@ bool testAsync(const std::string& bdf) {
 bool testSqFull(const std::string& bdf) {
     NvmeDriver driver{ bdf };
     constexpr uint32_t depth{ 4 };
-    Qid cqid{ driver.addCq(depth) };
-    Qid sqid{ driver.addSq(depth, cqid) };
+    CqHandle cq{ *driver.makeCq(depth) };
+    SqHandle sq{ *driver.makeSq(depth, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 32uz }) };
 
     size_t lba{ driver.lba };
@@ -279,17 +278,17 @@ bool testSqFull(const std::string& bdf) {
             }
         };
         Callback rd_callback{ Callback::make<rd_callback_lambda, int>(&output[i]) }; // ctx is the attempt #
-        auto rd_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
-                                                               1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                               0, // slba upper 32 bits
-                                                               static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
-                                                               0, 0, 0 },
-                                                             rd_callback, sqid) };
+        auto rd_req_handle_expected{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
+                                                            1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                            0, // slba upper 32 bits
+                                                            static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+                                                            0, 0, 0 },
+                                                          rd_callback) };
 
         if (rd_req_handle_expected.has_value()) {
             success_count++;
             req_handles.push_back(std::move(*rd_req_handle_expected));
-        } else if (rd_req_handle_expected.error() == NvmeDriver::Status::Full) {
+        } else if (rd_req_handle_expected.error() == SubmissionQueue::Status::Full) {
             failure_count++;
         } else {
             logging::checkCondition(false);
@@ -298,8 +297,7 @@ bool testSqFull(const std::string& bdf) {
 
     std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for commands to complete
 
-    driver.poll(cqid);
-
+    sq->poll();
     std::println("{} commands successfully post ({} expected), {} failures from full SQ ({} expected)", success_count, depth - 1, failure_count, attempts - depth + 1);
 
     return (success_count == depth - 1) && (failure_count == attempts - depth + 1) && (output == expected);
@@ -309,8 +307,8 @@ bool testSqFull(const std::string& bdf) {
 bool testOrphan(const std::string& bdf) {
     NvmeDriver driver{ bdf };
     constexpr uint32_t depth{ 4 };
-    Qid cqid{ driver.addCq(depth) };
-    Qid sqid{ driver.addSq(depth, cqid) };
+    CqHandle cq{ *driver.makeCq(depth) };
+    SqHandle sq{ *driver.makeSq(depth, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     size_t lba{ driver.lba };
@@ -346,12 +344,12 @@ bool testOrphan(const std::string& bdf) {
             }
         };
         Callback rd_callback{ Callback::make<rd_callback_lambda, int>(&output[i]) }; // ctx is the attempt #
-        auto rd_req_handle_expected{ driver.submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
-                                                               1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                               0, // slba upper 32 bits
-                                                               static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
-                                                               0, 0, 0 },
-                                                             rd_callback, sqid) };
+        auto rd_req_handle_expected{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
+                                                            1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                            0, // slba upper 32 bits
+                                                            static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+                                                            0, 0, 0 },
+                                                          rd_callback) };
 
         if (rd_req_handle_expected.has_value()) {
             // orphan the first depth - 1 requests. make them go out of scope at the end of loop iteration
@@ -359,13 +357,13 @@ bool testOrphan(const std::string& bdf) {
                 req_handles.push_back(std::move(*rd_req_handle_expected));
             }
         } else {
-            logging::checkCondition(rd_req_handle_expected.error() == NvmeDriver::Status::Full);
+            logging::checkCondition(rd_req_handle_expected.error() == SubmissionQueue::Status::Full);
         }
     }
 
     std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for commands to complete
 
-    driver.poll(cqid);
+    sq->poll();
 
     return output == expected;
 }

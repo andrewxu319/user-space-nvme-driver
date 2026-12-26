@@ -11,6 +11,7 @@
 #include <memory>
 #include <span>
 #include <type_traits>
+#include <variant>
 
 namespace nvme_driver
 {
@@ -19,6 +20,11 @@ template <TriviallyAllocatable T, AllocatorIndex Index = size_t>
 class Pool {
 public:
     Pool(Index capacity);
+    ~Pool()                 = default;
+    Pool(const Pool& other) = delete;
+    Pool(Pool&& other) noexcept;
+    Pool& operator=(const Pool& other) = delete;
+    Pool& operator=(Pool&& other) noexcept;
 
     union Node {
         Index next;
@@ -36,13 +42,14 @@ public:
     bool isFull() const noexcept;
     Index getNumFree() const noexcept; // number of currently allocated objects
 
+    static constexpr Index full_marker{ std::numeric_limits<Index>::max() };
+
 private:
     Index ptrToIdx(T* ptr) const noexcept; // no safety checks!
 
     std::unique_ptr<Node[]> data_;
     Index capacity_;
     Index freelist_;
-    static constexpr Index full_marker{ std::numeric_limits<Index>::max() };
 };
 
 // must put this here because AllocationPolicy needs to see full class before determining validity
@@ -57,6 +64,26 @@ Pool<T, Index>::Pool(Index capacity)
         data_[i].next = i + 1;
     }
     data_[capacity - 1].next = full_marker;
+}
+
+template <TriviallyAllocatable T, AllocatorIndex Index>
+Pool<T, Index>::Pool(Pool&& other) noexcept
+    : data_{ std::move(other.data_) },
+      capacity_{ std::exchange(other.capacity_, 0) },
+      freelist_{ std::exchange(other.freelist_, 0) } {
+}
+
+template <TriviallyAllocatable T, AllocatorIndex Index>
+Pool<T, Index>& Pool<T, Index>::operator=(Pool&& other) noexcept {
+    if (*other == this) {
+        return *this;
+    }
+
+    data_     = std::move(other);
+    capacity_ = std::exchange(other.capacity_, 0);
+    freelist_ = std::exchange(other.freelist_, 0);
+
+    return *this;
 }
 
 template <TriviallyAllocatable T, AllocatorIndex Index>
