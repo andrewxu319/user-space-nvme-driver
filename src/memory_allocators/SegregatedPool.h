@@ -15,7 +15,7 @@
 namespace nvme_driver
 {
 
-template <std::array SizeClasses, Lockable Lock = std::mutex> // array of uint32_t's
+template <std::array SizeClasses, BasicLockable Lock = std::mutex> // array of uint32_t's
 class SegregatedPool {
 public:
     static constexpr uint8_t num_size_classes{ SizeClasses.size() };
@@ -60,7 +60,7 @@ private:
 
 static_assert(RangeAllocationPolicy<SegregatedPool<std::array{ 8192u, 2048u, 512u }>>);
 
-template <std::array SizeClasses, Lockable Lock>
+template <std::array SizeClasses, BasicLockable Lock>
 SegregatedPool<SizeClasses, Lock>::SegregatedPool(std::array<size_t, num_size_classes> size_class_capacities) // units are chunk counts
     : size_class_info_{ // clang-format off
           std::apply([](auto... capacities) {
@@ -78,7 +78,7 @@ SegregatedPool<SizeClasses, Lock>::SegregatedPool(std::array<size_t, num_size_cl
     capacity = running_sum;
 }
 
-template <std::array SizeClasses, Lockable Lock>
+template <std::array SizeClasses, BasicLockable Lock>
 constexpr uint8_t SegregatedPool<SizeClasses, Lock>::getSizeClassIdx(uint32_t size) noexcept {
     assert(size <= largest_size_class);
     return static_cast<uint8_t>(
@@ -89,7 +89,7 @@ constexpr uint8_t SegregatedPool<SizeClasses, Lock>::getSizeClassIdx(uint32_t si
     ); // simd trick. vectorized compare, then accumulate
 }
 
-template <std::array SizeClasses, Lockable Lock>
+template <std::array SizeClasses, BasicLockable Lock>
 template <uint32_t Size>
 MemoryRange SegregatedPool<SizeClasses, Lock>::allocate() noexcept
     requires (Size <= largest_size_class)
@@ -110,7 +110,7 @@ MemoryRange SegregatedPool<SizeClasses, Lock>::allocate() noexcept
     return memory_range ? *memory_range : MemoryRange{ 0, 0 }; // check if full => failed. potentially make this branchless?
 }
 
-template <std::array SizeClasses, Lockable Lock>
+template <std::array SizeClasses, BasicLockable Lock>
 MemoryRange SegregatedPool<SizeClasses, Lock>::allocate(uint32_t size) noexcept {
     assert(size <= largest_size_class);
     uint8_t size_class_idx{ getSizeClassIdx(size) };
@@ -129,7 +129,7 @@ MemoryRange SegregatedPool<SizeClasses, Lock>::allocate(uint32_t size) noexcept 
     return memory_range ? *memory_range : MemoryRange{ 0, 0 }; // check if full => failed. potentially make this branchless?
 }
 
-template <std::array SizeClasses, Lockable Lock>
+template <std::array SizeClasses, BasicLockable Lock>
 template <uint32_t Size>
 void SegregatedPool<SizeClasses, Lock>::deallocate(size_t offset) noexcept
     requires (Size <= largest_size_class)
@@ -144,7 +144,7 @@ void SegregatedPool<SizeClasses, Lock>::deallocate(size_t offset) noexcept
     size_class_info_[size_class_idx].pool.deallocate(idx);
 }
 
-template <std::array SizeClasses, Lockable Lock>
+template <std::array SizeClasses, BasicLockable Lock>
 void SegregatedPool<SizeClasses, Lock>::deallocate(MemoryRange memory_range) noexcept {
     size_t size_class_offset{ size_class_info_[memory_range.size_class_idx].offset };
     size_t offset_within_size_class{ memory_range.offset - size_class_offset };
@@ -155,7 +155,7 @@ void SegregatedPool<SizeClasses, Lock>::deallocate(MemoryRange memory_range) noe
     size_class_info_[memory_range.size_class_idx].pool.deallocate(idx);
 }
 
-template <std::array SizeClasses, Lockable Lock>
+template <std::array SizeClasses, BasicLockable Lock>
 size_t SegregatedPool<SizeClasses, Lock>::getNumFree(uint8_t size_class_idx) noexcept {
     return size_class_info_[size_class_idx].pool.getNumFree();
 }

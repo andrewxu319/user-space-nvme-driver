@@ -45,17 +45,17 @@ struct MemoryRange {
 static_assert(AllocatorHandle<MemoryRange>);
 
 template <typename L>
-concept Lockable = requires(L& l) {
+concept BasicLockable = requires(L& l) {
     l.lock();
     l.unlock();
 };
 
-// Lockable for when we don't want a lock
+// BasicLockable for when we don't want a lock
 struct NoLock {
-    void lock() noexcept {}
-    void unlock() noexcept {}
+    void lock() noexcept { }
+    void unlock() noexcept { }
 };
-static_assert(Lockable<NoLock>);
+static_assert(BasicLockable<NoLock>);
 
 constexpr uint32_t arbitrary_size{ 100 };
 
