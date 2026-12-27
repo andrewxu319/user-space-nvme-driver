@@ -39,4 +39,10 @@ RequestHandle::~RequestHandle() {
     }
 }
 
+Request* RequestHandle::unbind() {
+    Request* req_cpy{ req };
+    req = nullptr;
+    return req_cpy;
+}
+
 }

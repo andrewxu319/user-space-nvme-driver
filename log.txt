@@ -1,3 +1,5 @@
+this is not a md file because i want to use single line breaks
+
 ## planning
 multiple ways to send commands
 - synchronous: `submitIoCmdSync()`
@@ -165,6 +167,7 @@ never move function return value because return values are always temporaries
 array of structs for preventing false sharing (each struct can be accessed by a separate thread independently; one lock per thread)
 
 clang crash
+turned out to be this known bug https://github.com/llvm/llvm-project/issues/146272
 
 making sq & cq raii wrappers with:
 - makeSq & makeCq in NvmeDriver as the only construction mechanisms
@@ -197,3 +200,79 @@ the object (in this case a `SubmissionQueue`) starts at address 64 & ends at 192
 
 queues made movable => each queue originally kept pointers/references to other queues. this gets much more complicated with moving...
 - put queues in `unique_ptr`'s... extra indirection
+
+non-moveable 
+(because they need to hold pointers to stuff)
+
+multiple completers for each submitter
+=> need to keep list of submitters for each channel
+use static stack array
+but we need to tell the reactor which completers to push to
+actually to prevent two completers both doing the callback, each channel must have only one output spmc or spsc ring
+=> just do one "completer" per channel, but give the same completer handle to multiple threads
+=> do the same for submitters in shared sq mode (share one submitter handle)
+- does this do anything tho? shared sq mode already uses an mpsc queue
+- not safe in private sq mode because sq is not thread safe
+
+plan stuff out before writing
+
+====================================================================
+some reactor design notes
+
+original design:
+```
+    // 2 callback layers: outer callback called in reap() that pushes the inner callback (the actual client callback) into the completor queue. we'll call them "reap callback" and "client callback"
+    struct ReapCallbackCtx {
+        Callback client_callback;
+        SubmitterState* submitter_state;
+    };
+    
+    // i was going to store this in the completor queues, but this is move-only...
+    struct Reaped {
+        ReapCallbackCtx reap_callback_ctx;
+        RequestHandle req; // move-only
+    };
+```
+problem: `Reaped` is move-only. we can do a moveable ring, but that's more complicated
+make `req` a `Request*` => how to manage the lifetime of the `RequestHandle`? also, `reap_callback_ctx` needs to be created at `submit()`, not at reap
+`unique_ptr` for `reap_callback_ctx` at submission? heap allocation, bad
+let `Callback` own its context via `unique_ptr`? heap allocation
+
+solution:
+- `RequestHandle` lifetime problem: let the submitter context own `RequestHandle` (it's created at submission time anyway)
+- `reap_callback_ctx` lifetime problem: also let submitter create it & store it in submitter context
+- so we have submitter context own `RequestHandle`. then, the submitter / completion ring / completer pass this around
+```
+struct RuntimeRequest {
+    ReapCallbackCtx reap_callback_ctx;
+    Request* req;
+};
+```
+(`reap_callback_ctx` outlives the reap callback, and the reap callback's `ctx` points to this)
+
+make `RuntimeRequest`'s destructor call a function in `submitter_state` to destroy `RequestHandle`
+
+
+NEVER MIND THIS IS BAD
+- submitter context owns `RuntimeRequest`... then it becomes the same structure as cq's `in_flight_`, so a duplicate structure
+
+
+move-compatible rings
+- mpsc (submitter ring) has minimal extra costs (any memory accesses are cache friendly. can also maybe disable source invalidation in move constructor/assignment operator)
+- spmc (completer ring) is more expensive
+
+costs of moving / strict lifetime rules
+
+
+
+
+NEW SOLUTION
+put `ReapCallbackCtx` (rename it) in `Request` (acc put the submitter pointer in `client_callback.ctx`)
+unbind the request from the request handle
+let the completer class notify the submitter to decrement its counter
+
+struct memory layout
+padding, alignment, packing
+fit it in 128B & use padding bytes to store extra stuff
+
+don't need a `Completer` at all if `Reactor` handles completion

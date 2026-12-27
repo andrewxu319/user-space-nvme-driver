@@ -15,10 +15,22 @@
 
 #include <chrono>
 #include <cstddef>
+#include <type_traits>
 
 using Qid  = uint16_t;
 using Iova = uint64_t;
 using Time = std::chrono::steady_clock::duration; // store this to make it trivially default constructible
+
+struct Empty {
+    constexpr Empty() noexcept = default;
+    
+    // make this constructor so conditional variables can be constructor normally when valid without crazy syntax
+    template <typename... Args>
+    constexpr Empty(Args&&...) noexcept {}
+};
+
+template <typename T, bool C>
+using ConditionalVar = std::conditional_t<C, T, Empty>;
 
 #define NVME_FIELD_GET(value, name) \
     (((value) >> NVME_##name##_SHIFT) & NVME_##name##_MASK)

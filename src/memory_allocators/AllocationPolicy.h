@@ -28,7 +28,6 @@ concept AllocationPolicy = TriviallyAllocatable<T> && AllocatorHandle<Handle> &&
     { p.deallocate(handle) } noexcept -> std::same_as<void>;
     { p.get(handle) } noexcept -> std::same_as<T&>;
     { p_const.get(handle) } noexcept -> std::same_as<const T&>;
-    { p_const.isFull() } noexcept -> std::same_as<bool>;
     { p_const.getNumFree() } noexcept -> std::same_as<Handle>;
 };
 

@@ -2,6 +2,8 @@
 
 #include "Pool.h"
 
+#include "utils/types.h"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -40,9 +42,9 @@ public:
     size_t capacity; // total capacity
 
 private:
-    struct alignas(std::is_same_v<Lock, NoLock> ? 0 : std::hardware_destructive_interference_size) SizeClass {
-        [[no_unique_address]] Lock lock; // use locks because of low contention. one per size class because they're all independent
-        Pool<MemoryRange, size_t> pool;
+    static constexpr has_lock_{ std::is_same_v<Lock, NoLock> };
+    struct alignas(has_lock_ ? 0 : std::hardware_destructive_interference_size) SizeClass { // no lock => single threaded => false sharing doesnt matter
+        Pool<MemoryRange, Lock, size_t> pool;
         size_t offset; // "base offset" for each class size. doesnt change after initialization
     };
     std::array<SizeClass, num_size_classes> size_class_info_;
@@ -94,9 +96,7 @@ MemoryRange SegregatedPool<SizeClasses, Lock>::allocate() noexcept
 {
     constexpr uint8_t size_class_idx{ getSizeClassIdx(Size) };
 
-    size_class_info_[size_class_idx].lock.lock(); // scoped_lock gets messy here with early unlocking
     auto [memory_range, chunk_idx]{ size_class_info_[size_class_idx].pool.allocate() };
-    size_class_info_[size_class_idx].lock.unlock();
 
     if (!memory_range) {
         return MemoryRange{ 0, 0, 0 }; // 0 size => invalid
@@ -115,9 +115,7 @@ MemoryRange SegregatedPool<SizeClasses, Lock>::allocate(uint32_t size) noexcept 
     assert(size <= largest_size_class);
     uint8_t size_class_idx{ getSizeClassIdx(size) };
 
-    size_class_info_[size_class_idx].lock.lock(); // scoped_lock gets messy here with early unlocking
     auto [memory_range, chunk_idx]{ size_class_info_[size_class_idx].pool.allocate() };
-    size_class_info_[size_class_idx].lock.unlock();
 
     if (!memory_range) {
         return MemoryRange{ 0, 0, 0 }; // 0 size => invalid
@@ -143,7 +141,6 @@ void SegregatedPool<SizeClasses, Lock>::deallocate(size_t offset) noexcept
     size_t offset_within_size_class{ offset - size_class_offset };
     size_t idx{ offset_within_size_class / size_class };
 
-    std::scoped_lock l{ size_class_info_[size_class_idx].lock };
     size_class_info_[size_class_idx].pool.deallocate(idx);
 }
 
@@ -155,13 +152,11 @@ void SegregatedPool<SizeClasses, Lock>::deallocate(MemoryRange memory_range) noe
     size_t idx{ offset_within_size_class >> shift };
     assert(memory_range.size == size_classes[memory_range.size_class_idx]);
 
-    std::scoped_lock l{ size_class_info_[memory_range.size_class_idx].lock };
     size_class_info_[memory_range.size_class_idx].pool.deallocate(idx);
 }
 
 template <std::array SizeClasses, Lockable Lock>
 size_t SegregatedPool<SizeClasses, Lock>::getNumFree(uint8_t size_class_idx) noexcept {
-    std::scoped_lock l{ size_class_info_[size_class_idx].lock };
     return size_class_info_[size_class_idx].pool.getNumFree();
 }
 

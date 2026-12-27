@@ -23,8 +23,9 @@ struct Request {
     IoSqe sqe;
     Cqe cqe;
     Callback callback;
+    Callback client_callback; // only used by the runtime, but doesnt take up extra space due to alignment. 128B either way
     SubmissionQueue* sq; // owner
-    Time timestamp; // submission time
+    // Time timestamp; // submission time. REMOVE FOR NOW TO KEEP Request 128B. if needed later, put this in 4 bytes
     State state;
 };
 

@@ -24,7 +24,7 @@ public:
     };
 
     std::expected<Cqe, Status> submitIoCmdSync(const IoSqe& cmd, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
-    std::expected<RequestHandle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback); // maybe add deadlines later, but don't see a need now (ane might be too complex)
+    std::expected<RequestHandle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback, Callback client_callback = Callback::nop); // maybe add deadlines later, but don't see a need now (ane might be too complex)
     uint32_t poll(uint32_t limit = std::numeric_limits<uint32_t>::max());
     void deallocate(Request& req);
 
@@ -37,7 +37,7 @@ private:
     bool ringDoorbell();
     void complete(const Cqe& cqe);
 
-    Pool<Request, uint32_t> in_flight_;
+    Pool<Request, uint32_t> in_flight_; // BIG TODO: MAKE THIS THREAD SAFE. maybe make Pool lock free? allow double frees but not double allocates?
     uint32_t tail_;
     uint32_t published_tail_; // 1 + last published entry. where the next entry goes. purpose: avoid redundant doorbell writes
     uint32_t depth_;
