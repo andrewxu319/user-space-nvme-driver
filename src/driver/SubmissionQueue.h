@@ -2,7 +2,6 @@
 
 #include "driver/Queue.h"
 #include "driver/Request.h"
-#include "driver/RequestHandle.h"
 #include "memory_allocators/Pool.h"
 
 #include <expected>
@@ -24,7 +23,7 @@ public:
     };
 
     std::expected<Cqe, Status> submitIoCmdSync(const IoSqe& cmd, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
-    std::expected<RequestHandle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback, Callback client_callback = Callback::nop); // maybe add deadlines later, but don't see a need now (ane might be too complex)
+    std::expected<Request::Handle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback); // maybe add deadlines later, but don't see a need now (ane might be too complex)
     uint32_t poll(uint32_t limit = std::numeric_limits<uint32_t>::max());
     void deallocate(Request& req);
 
@@ -33,7 +32,7 @@ public:
 private:
     friend class CompletionQueue;
 
-    std::optional<RequestHandle> post(const IoSqe& sqe, Callback callback = Callback::nop); // push to queue, but dont notify controller yet
+    Request::Handle post(const IoSqe& sqe, Callback callback = Callback::nop, Callback client_callback = Callback::nop); // push to queue, but dont notify controller yet
     bool ringDoorbell();
     void complete(const Cqe& cqe);
 

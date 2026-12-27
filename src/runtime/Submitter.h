@@ -4,7 +4,6 @@
 #pragma once
 
 #include "driver/Callback.h"
-#include "driver/RequestHandle.h"
 #include "runtime/Channel.h"
 #include "utils/type.h"
 
@@ -24,7 +23,7 @@ public:
     Submitter& operator=(const ChanneL& other) = delete;
     Submitter& operator=(Submitter&& other) noexcept;
 
-    std::optional<RequestHandle> submit(const IoSqe& cmd, Callback client_callback);
+    std::optional<Request::Handle> submit(const IoSqe& cmd, Callback client_callback);
     void drain(); // waits for all of its in flight requests to complete. call this in the destructor
 
     struct State {
@@ -37,7 +36,7 @@ public:
 };
 
 template <ChannelMode Mode>
-std::optional<RequestHandle> Submitter<Mode>::submit(const IoSqe& cmd, Callback client_callback) {
+std::optional<Request::Handle> Submitter<Mode>::submit(const IoSqe& cmd, Callback client_callback) {
     // completer == Client
     if constexpr (Mode.completer == Agent::Client) {
         static constexpr auto reap_callback_fn{ [](State* ctx, const Request& req) {
@@ -56,7 +55,7 @@ std::optional<RequestHandle> Submitter<Mode>::submit(const IoSqe& cmd, Callback 
         //
     }
 
-    return std::optional<RequestHandle>();
+    return std::optional<Request::Handle>();
 }
 
 }

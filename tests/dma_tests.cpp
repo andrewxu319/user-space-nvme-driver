@@ -250,26 +250,26 @@ bool testCacheEmptyFull(const std::string& bdf) {
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     // send write request
-    auto wr_cqe_req_handle_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
+    auto wr_cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
                                                            1000, // slba lower 32 bits: "starting lba". arbitrary block number
                                                            0, // slba upper 32 bits
                                                            (num_blocks - 1) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
                                                            0, 0, 0 },
                                                          std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(wr_cqe_req_handle_expected.has_value());
-    const Cqe& wr_cqe{ *wr_cqe_req_handle_expected };
+    logging::checkCondition(wr_cqe_req_expected.has_value());
+    const Cqe& wr_cqe{ *wr_cqe_req_expected };
     logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(wr_cqe);
 
     // send read request
-    auto rd_cqe_req_handle_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
+    auto rd_cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
                                                            1000, // slba lower 32 bits: "starting lba". arbitrary block number
                                                            0, // slba upper 32 bits
                                                            num_blocks - 1, // nlb = num_blocks - 1, fua = 0, lr = 0
                                                            0, 0, 0 },
                                                          std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(rd_cqe_req_handle_expected.has_value());
-    const Cqe& rd_cqe{ *rd_cqe_req_handle_expected };
+    logging::checkCondition(rd_cqe_req_expected.has_value());
+    const Cqe& rd_cqe{ *rd_cqe_req_expected };
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
     logging::printCqe(rd_cqe);
 

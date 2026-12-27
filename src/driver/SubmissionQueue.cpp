@@ -24,13 +24,13 @@ SubmissionQueue::SubmissionQueue(NvmeCtrl& ctrl, Qid qid, uint32_t depth, uint8_
 }
 
 std::expected<Cqe, SubmissionQueue::Status> SubmissionQueue::submitIoCmdSync(const IoSqe& cmd, std::chrono::steady_clock::time_point deadline) {
-    auto req_handle_opt{ post(cmd) };
-    if (!req_handle_opt) {
+    Request::Handle req_handle{ post(cmd) };
+    if (!req_handle) {
         return std::unexpected(Status::Full);
     }
     ringDoorbell();
 
-    Request& req{ *req_handle_opt->req };
+    Request& req{ *req_handle };
 
     while (req.state != Request::State::Callback && req.state != Request::State::Zombie) [[unlikely]] { // possible todo: which to short circuit?
         assert(req.state != Request::State::Orphan); // orphan only reachable after req goes out of scope
@@ -43,14 +43,14 @@ std::expected<Cqe, SubmissionQueue::Status> SubmissionQueue::submitIoCmdSync(con
     return req.cqe;
 }
 
-std::expected<RequestHandle, SubmissionQueue::Status> SubmissionQueue::submitIoCmdAsync(const IoSqe& cmd, Callback callback) {
-    auto req_handle_opt{ post(cmd, callback) };
-    if (!req_handle_opt) {
+std::expected<Request::Handle, SubmissionQueue::Status> SubmissionQueue::submitIoCmdAsync(const IoSqe& cmd, Callback callback) {
+    Request::Handle req_handle{ post(cmd, callback) };
+    if (!req_handle) {
         return std::unexpected(Status::Full);
     }
     ringDoorbell();
 
-    return std::move(*req_handle_opt);
+    return std::move(req_handle);
 }
 
 // maybe add have timeouts
@@ -59,20 +59,21 @@ uint32_t SubmissionQueue::poll(uint32_t limit) {
 }
 
 // nullopt means full. this is the only error condition possible
-std::optional<RequestHandle> SubmissionQueue::post(const IoSqe& sqe, Callback callback) {
+Request::Handle SubmissionQueue::post(const IoSqe& sqe, Callback callback, Callback client_callback) {
     if (num_free_ == 0) {
-        return std::nullopt;
+        return nullptr;
     }
     auto [req, cid]{ in_flight_.allocate(
         sqe,
         Cqe{ },
         callback,
+        client_callback,
         this,
-        std::chrono::steady_clock::now().time_since_epoch(),
+        // std::chrono::steady_clock::now().time_since_epoch(),
         Request::State::InFlight
     ) };
     if (!req) {
-        return std::nullopt;
+        return nullptr;
     }
     req->sqe.setCid(cid);
 
@@ -84,7 +85,7 @@ std::optional<RequestHandle> SubmissionQueue::post(const IoSqe& sqe, Callback ca
         tail_ = 0;
     }
 
-    return std::optional<RequestHandle>{ std::in_place, *req }; // no rvo for optional. `RequestHandle{ *req }` results in a move
+    return Request::Handle{ req };
 }
 
 void SubmissionQueue::deallocate(Request& req) {

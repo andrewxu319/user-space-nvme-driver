@@ -230,18 +230,18 @@ original design:
     // i was going to store this in the completor queues, but this is move-only...
     struct Reaped {
         ReapCallbackCtx reap_callback_ctx;
-        RequestHandle req; // move-only
+        Request::Handle req; // move-only
     };
 ```
 problem: `Reaped` is move-only. we can do a moveable ring, but that's more complicated
-make `req` a `Request*` => how to manage the lifetime of the `RequestHandle`? also, `reap_callback_ctx` needs to be created at `submit()`, not at reap
+make `req` a `Request*` => how to manage the lifetime of the `Request::Handle`? also, `reap_callback_ctx` needs to be created at `submit()`, not at reap
 `unique_ptr` for `reap_callback_ctx` at submission? heap allocation, bad
 let `Callback` own its context via `unique_ptr`? heap allocation
 
 solution:
-- `RequestHandle` lifetime problem: let the submitter context own `RequestHandle` (it's created at submission time anyway)
+- `Request::Handle` lifetime problem: let the submitter context own `Request::Handle` (it's created at submission time anyway)
 - `reap_callback_ctx` lifetime problem: also let submitter create it & store it in submitter context
-- so we have submitter context own `RequestHandle`. then, the submitter / completion ring / completer pass this around
+- so we have submitter context own `Request::Handle`. then, the submitter / completion ring / completer pass this around
 ```
 struct RuntimeRequest {
     ReapCallbackCtx reap_callback_ctx;
@@ -250,7 +250,7 @@ struct RuntimeRequest {
 ```
 (`reap_callback_ctx` outlives the reap callback, and the reap callback's `ctx` points to this)
 
-make `RuntimeRequest`'s destructor call a function in `submitter_state` to destroy `RequestHandle`
+make `RuntimeRequest`'s destructor call a function in `submitter_state` to destroy `Request::Handle`
 
 
 NEVER MIND THIS IS BAD
@@ -276,3 +276,8 @@ padding, alignment, packing
 fit it in 128B & use padding bytes to store extra stuff
 
 don't need a `Completer` at all if `Reactor` handles completion
+
+
+accidentally reinvented unique_ptr (Request::Handle)
+
+mutex shld be mutable bc it technically is part of the class's state that gets modified, but doesn't contain core logic

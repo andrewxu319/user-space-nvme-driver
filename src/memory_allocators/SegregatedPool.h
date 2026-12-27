@@ -42,9 +42,9 @@ public:
     size_t capacity; // total capacity
 
 private:
-    static constexpr has_lock_{ std::is_same_v<Lock, NoLock> };
+    static constexpr bool has_lock_{ std::is_same_v<Lock, NoLock> };
     struct alignas(has_lock_ ? 0 : std::hardware_destructive_interference_size) SizeClass { // no lock => single threaded => false sharing doesnt matter
-        Pool<MemoryRange, Lock, size_t> pool;
+        Pool<MemoryRange, size_t, Lock> pool;
         size_t offset; // "base offset" for each class size. doesnt change after initialization
     };
     std::array<SizeClass, num_size_classes> size_class_info_;
@@ -65,7 +65,7 @@ SegregatedPool<SizeClasses, Lock>::SegregatedPool(std::array<size_t, num_size_cl
     : size_class_info_{ // clang-format off
           std::apply([](auto... capacities) {
               return std::array<SizeClass, num_size_classes>{
-                  SizeClass{ {}, Pool<MemoryRange, size_t>{ capacities }, 0 }...
+                  SizeClass{ Pool<MemoryRange, size_t, Lock>{ capacities }, 0 }...
               };
           }, size_class_capacities)
       } // clang-format on

@@ -5,7 +5,7 @@ target_sources(nvme_driver PRIVATE
     IoSqe.cpp
     NvmeDriver.cpp
     NvmeCtrl.cpp
-    RequestHandle.cpp
+    Request.cpp
     Sqe.cpp
     SqHandle.cpp
     SubmissionQueue.cpp
