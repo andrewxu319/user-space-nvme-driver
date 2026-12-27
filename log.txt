@@ -278,6 +278,15 @@ fit it in 128B & use padding bytes to store extra stuff
 don't need a `Completer` at all if `Reactor` handles completion
 
 
-accidentally reinvented unique_ptr (Request::Handle)
+accidentally reinvented unique_ptr (Request::Handle), even with `release()`
 
 mutex shld be mutable bc it technically is part of the class's state that gets modified, but doesn't contain core logic
+
+
+all memory must live in some structure (consequence of no heap allocations)
+
+i always end up needing to put `requires` after function signature because i define stuff out of line... (contents of `requires` need to exactly match declaration => can't use namespace qualifiers => must put after function signature)
+
+using references instead of pointers guarantees validity
+
+std::optional vs handle (like `SqHandle`) that has an invalid state

@@ -19,11 +19,16 @@
 
 #pragma once
 
+#include "data_structures/ring/Mpsc.h"
 #include "driver/NvmeDriver.h"
 #include "driver/dma/Cache.h"
-#include "memory_"
+#include "memory_allocators/Pool.h"
 #include "runtime/Channel.h"
 #include "runtime/Config.h"
+#include "utils/types.h"
+
+#include <mutex>
+#include <thread>
 
 namespace nvme_driver::runtime
 {
@@ -36,16 +41,43 @@ class Reactor {
 
     // 2 callback layers: outer callback called in reap() that pushes the inner callback (the actual client callback) into the completor queue. we'll call them "reap callback" and "client callback"
 
-
 public:
     explicit Reactor(NvmeDriver& driver, dma::Allocator<PolicyT>& allocator);
 
-    template <Agent A>
-    Submitter<A> makeSubmitter();
+    // specialization doesn't work because it can't change function parameters
+    template <ChannelMode mode>
+    Submitter<mode, config> makeSubmitter(uint32_t sq_depth, Completer<mode, config>& completer)
+        requires (mode.submitter == Agent::Client && mode.completer == Agent::Client);
+    template <ChannelMode mode>
+    Submitter<mode, config> makeSubmitter(uint32_t sq_depth)
+        requires (mode.submitter == Agent::Client && mode.completer == Agent::Reactor);
+    template <ChannelMode mode>
+    Submitter<mode, config> makeSubmitter(Completer<mode, config>& completer)
+        requires (mode.submitter == Agent::Reactor && mode.completer == Agent::Client);
+    template <ChannelMode mode>
+    Submitter<mode, config> makeSubmitter()
+        requires (mode.submitter == Agent::Reactor && mode.completer == Agent::Reactor);
 
-    void run(); // continuously poll
+    // CALLED BY SUBMITTER THREAD
+    bool pushSubmissionRing(IoSqe cmd, Callback client_callback, SubmitterCtx<config>* ctx) noexcept; // pass pointer instead of index to save some arithmetic
+
+    void run(std::stop_token stop_token); // continuously poll
 
 private:
+    Pool<SubmitterCtx<config>, std::mutex, config::max_num_client_submitters> submitter_context_pool_; // used to create / destroy submitters. alloc/dealloc are not hot path, but access is, so we put it on the stack
+
+    // shared cq mode
+    struct SubmissionRingEntry {
+        IoSqe cmd;
+        Callback client_callback;
+        SubmitterCtx<config>* ctx;
+    };
+    using SubmissionRing = data_structures::ring::Mpsc<SubmissionRingEntry, config::submission_ring_capacity>;
+    [[no_unique_address]] ConditionalVar<SubmissionRing, config.reactor_submitters> submission_ring_; // assume at least 2 producers bc otherwise no point using a shared sq
+    [[no_unique_address]] ConditionalVar<SubmissionQueue, config.reactor_submitter> shared_sq_;
+
+    CompletionQueue cq_;
+
     NvmeDriver& driver_;
     dma::Cache<PolicyT, config.cache_capacities> cache_;
 };
@@ -55,4 +87,110 @@ Reactor<config>::Reactor(NvmeDriver& driver, dma::Allocator<PolicyT>& allocator)
     : driver_{ driver },
       cache_{ allocator } { }
 
+template <Config config>
+template <ChannelMode mode>
+std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter(uint32_t sq_depth, Completer<mode, config>& completer)
+    requires (mode.submitter == Agent::Client && mode.completer == Agent::Client)
+{ // clang-format off
+    Submitter<mode, config>* ptr{
+        submitter_context_pool_.allocate([&]() { // must conditioanlly initialize this field because makeSq() has side effects
+            if constexpr (config.client_submitters) {
+                return driver_.makeSq(sq_depth, cq_);
+            } else {
+                return Empty{ };
+            }
+        }(),
+        &completer,
+        0).first
+    }; // clang-format on
+    if (!ptr) {
+        return std::nullopt;
+    }
+    return std::make_optional<Submitter<mode, config>>{ *ptr };
+}
+
+template <Config config>
+template <ChannelMode mode>
+std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter(uint32_t sq_depth)
+    requires (mode.submitter == Agent::Client && mode.completer == Agent::Reactor)
+{ // clang-format off
+    Submitter<mode, config>* ptr{
+        submitter_context_pool_.allocate([&]() { // must conditioanlly initialize this field because makeSq() has side effects
+            if constexpr (config.client_submitters) {
+                return driver_.makeSq(sq_depth, cq_);
+            } else {
+                return Empty{ };
+            }
+        }(),
+        nullptr,
+        0).first
+    }; // clang-format on
+    if (!ptr) {
+        return std::nullopt;
+    }
+    return std::make_optional<Submitter<mode, config>>{ *ptr };
+}
+
+template <Config config>
+Reactor<config>::Reactor(NvmeDriver& driver, dma::Allocator<PolicyT>& allocator)
+    : driver_{ driver },
+      cache_{ allocator } { }
+
+template <Config config>
+template <ChannelMode mode>
+std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter(Completer<mode, config>& completer)
+    requires (mode.submitter == Agent::Reactor && mode.completer == Agent::Client)
+{ // clang-format off
+    Submitter<mode, config>* ptr{
+        submitter_context_pool_.allocate(
+        decltype(SubmitterCtx<config>::sq){}, // do this just to avoid implicit conversion. recall that this field is a ConditionalVar
+        &completer,
+        0).first
+    }; // clang-format on
+    if (!ptr) {
+        return std::nullopt;
+    }
+    return std::make_optional<Submitter<mode, config>>{ *ptr };
+}
+
+template <Config config>
+template <ChannelMode mode>
+std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter()
+    requires (mode.submitter == Agent::Reactor && mode.completer == Agent::Client)
+{ // clang-format off
+    Submitter<mode, config>* ptr{
+        submitter_context_pool_.allocate(
+        decltype(SubmitterCtx<config>::sq){}, // do this just to avoid implicit conversion. recall that this field is a ConditionalVar
+        nullptr,
+        0).first
+    }; // clang-format on
+    if (!ptr) {
+        return std::nullopt;
+    }
+    return std::make_optional<Submitter<mode, config>>{ *ptr };
+}
+
+template <Config config>
+bool Reactor<config>::pushSubmissionRing(IoSqe cmd, Callback client_callback) noexcept {
+    return submission_ring_.push({ cmd, client_callback });
+}
+
+template <Config config>
+void Reactor<config>::run(std::stop_token stop_token) {
+    while (!stop_token.stop_requested()) {
+        if constexpr (config.reactor_submitters) {
+            // alternate posting to sq & reaping from cq
+            if (auto entry_optional{ submission_ring_.pop() }) {
+                const SubmissionRingEntry& entry{ *entry_optional };
+                Callback reap_callback{ Callback::make<SubmitterCtx<config>::reap_callback_fn, SubmitterCtx<config>>{ entry.ctx } }; // pointer access optimized away
+                auto req_expected{ ctx_->sq->submitIoCmdAsync(entry.cmd, reap_callback, entry.client_callback) };
+                if (!req_expected) {
+                    // TODO: notify submitter? retry?
+                    continue;
+                }
+            }
+        }
+        cq_.reap();
+    }
+}
 }

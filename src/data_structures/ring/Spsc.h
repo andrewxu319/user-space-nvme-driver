@@ -1,5 +1,7 @@
 // wrote this a while ago
 
+#include "utils/types.h"
+
 #include <array>
 #include <atomic>
 #include <bit>
@@ -9,16 +11,16 @@ template <typename T, size_t Capacity>
 class Spsc {
 public:
     Spsc();
-    bool push_back(T item);
-    std::optional<T> pop_front(T* dest);
-    bool empty();
-    bool full();
+    bool push(T item) noexcept;
+    std::conditional_t<Nullable<T>, T, std::optional<T>> pop() noexcept;
+    bool isEmpty() noexcept;
+    bool isFull() noexcept;
 
 private:
     static constexpr size_t arr_capacity_{ Capacity + 1 };
     std::array<T, arr_capacity_> data_;
-    alignas(std::hardware_destructive_interference_size) std::atomic<size_t> start_; // exclusive
-    alignas(std::hardware_destructive_interference_size) std::atomic<size_t> end_; // inclusive
+    alignas(line) std::atomic<size_t> start_; // exclusive
+    alignas(line) std::atomic<size_t> end_; // inclusive
 
     static_assert(std::has_single_bit(arr_capacity_), "Ring capacity must be one less than a power of 2!");
 };
@@ -30,39 +32,44 @@ Spsc<T, Capacity>::Spsc()
       end_{ 0 } { }
 
 template <typename T, size_t Capacity>
-bool Spsc<T, Capacity>::push_back(T item) {
+bool Spsc<T, Capacity>::push(T item) noexcept { // if T is moveable, it gets move constructed into item
     size_t end_local{ end_.load(std::memory_order_relaxed) };
     size_t start_local{ start_.load(std::memory_order_acquire) };
-    // theres a chance we pop_front now => false failure
+    // theres a chance we pop now => false failure
     if ((end_local + 1) % arr_capacity_ == start_local) { // if full
         return false;
     }
 
-    data_[end_local] = item;
+    data_[end_local] = std::move(item); // todo: if we actually use this for something moveable, optimize away the extra move. or maybe compiler already does it?
     end_.store((end_local + 1) % arr_capacity_, std::memory_order_release); // for mpmc: might have to do compare-exchange
     return true;
 }
 
 template <typename T, size_t Capacity>
-std::optional<T> Spsc<T, Capacity>::pop_front(T* dest) {
+std::conditional_t<Nullable<T>, T, std::optional<T>> Spsc<T, Capacity>::pop() noexcept {
     size_t start_local{ start_.load(std::memory_order_relaxed) };
     size_t end_local{ end_.load(std::memory_order_acquire) };
     if (start_local == end_local) {
-        return std::nullopt;
+        // do this to avoid assuming default constructibility
+        if constexpr (NullablePtr<T>) {
+            return nullptr;
+        } else {
+            return std::nullopt;
+        }
     }
 
-    T result{ data_[start_local] };
-    start_.store((start_ + 1) % arr_capacity_, std::memory_order_release); // for mpmc: might have to do compare-exchange
+    T result{ std::move(data_[start_local]) };
+    start_.store((start_local + 1) % arr_capacity_, std::memory_order_release); // for mpmc: might have to do compare-exchange
     return result;
 }
 
 template <typename T, size_t Capacity>
-bool Spsc<T, Capacity>::empty() {
+bool Spsc<T, Capacity>::isEmpty() noexcept {
     return start_.load(std::memory_order_relaxed) == end_.load(std::memory_order_relaxed);
 }
 
 template <typename T, size_t Capacity>
-bool Spsc<T, Capacity>::full() {
+bool Spsc<T, Capacity>::isFull() noexcept {
     return ((end_.load(std::memory_order_relaxed) + 1) % arr_capacity_) == start_.load(std::memory_order_relaxed);
 }
 

@@ -23,7 +23,7 @@ public:
     };
 
     std::expected<Cqe, Status> submitIoCmdSync(const IoSqe& cmd, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
-    std::expected<Request::Handle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback); // maybe add deadlines later, but don't see a need now (ane might be too complex)
+    std::expected<Request::Handle, Status> submitIoCmdAsync(const IoSqe& cmd, Callback callback, Callback client_callback = Callback::nop); // maybe add deadlines later, but don't see a need now (ane might be too complex)
     uint32_t poll(uint32_t limit = std::numeric_limits<uint32_t>::max());
     void deallocate(Request& req);
 

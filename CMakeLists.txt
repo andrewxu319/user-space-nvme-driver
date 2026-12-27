@@ -2,22 +2,29 @@ cmake_minimum_required(VERSION 3.19)
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Build type" FORCE)
-    set(SANITIZER_DEFAULT ON)
 endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(CMAKE_CXX_COMPILER "clang++" CACHE STRING "C++ compiler" FORCE)
-    set(SANITIZER_DEFAULT ON)
 elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(CMAKE_CXX_COMPILER "g++" CACHE STRING "C++ compiler" FORCE)
+endif()
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(EMIT_ASM_DEFAULT ON)
+    set(SANITIZER_DEFAULT ON)
+    set(LTO_DEFAULT OFF)
+else()
+    set(EMIT_ASM_DEFAULT OFF)
     set(SANITIZER_DEFAULT OFF)
+    set(LTO_DEFAULT ON)
 endif()
 
 Project(UserSpaceNVMeDriver LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
-
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-option(EMIT_ASM "Emit assembly" ON)
+
+option(EMIT_ASM "Emit assembly" EMIT_ASM_DEFAULT)
 if(EMIT_ASM)
     add_compile_options(-save-temps=obj -gdwarf-4 -masm=intel -fno-asynchronous-unwind-tables)
     # make disassembly explorer see the correct directory
@@ -26,7 +33,7 @@ if(EMIT_ASM)
     file(CREATE_LINK . ${asm_dir}/src SYMBOLIC)
 endif()
 
-option(ENABLE_SANITIZERS "Enable ASan and UBSan" ${SANITIZER_DEFAULT})
+option(ENABLE_SANITIZERS "Enable ASan and UBSan" SANITIZER_DEFAULT)
 if(ENABLE_SANITIZERS)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         set(SANITIZER_FLAGS
@@ -39,6 +46,17 @@ if(ENABLE_SANITIZERS)
         message("Using ASan and UBSan")
     else()
         message(WARNING "ASan and UBSan not supported by compiler.")
+    endif()
+endif()
+
+# https://stackoverflow.com/questions/31355692/how-do-i-enable-link-time-optimization-lto-with-cmake
+option(ENABLE_LTO "Enable link-time optimization" LTO_DEFAULT)
+if(ENABLE_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT ipo_supported OUTPUT error)
+    if(ipo_supported)
+        message(STATUS "Using LTO / IPO")
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
     endif()
 endif()
 

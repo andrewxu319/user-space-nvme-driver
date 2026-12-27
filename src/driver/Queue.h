@@ -21,7 +21,7 @@ template <typename T>
 concept QueueEntry = std::same_as<T, IoSqe> || std::same_as<T, Cqe>;
 
 template <QueueEntry T>
-class alignas(std::hardware_destructive_interference_size) Queue { // prevent false sharing between different queues
+class alignas(line) Queue { // prevent false sharing between different queues
 public:
     Qid getQid() const;
     uint32_t getDepth() const;

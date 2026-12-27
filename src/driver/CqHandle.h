@@ -1,3 +1,5 @@
+// TODO: merge with SqHandle & template
+
 #pragma once
 
 #include "driver/CompletionQueue.h"
@@ -9,6 +11,7 @@ class NvmeDriver;
 
 class CqHandle {
 public:
+    explicit CqHandle() = default; // empty handle
     ~CqHandle();
     CqHandle(const CqHandle& other) = delete;
     CqHandle(CqHandle&& other) noexcept;
@@ -23,8 +26,8 @@ private:
     friend class NvmeDriver;
 
     CqHandle(CompletionQueue& cq, NvmeDriver& driver);
-    CompletionQueue* raw_;
-    NvmeDriver* driver_;
+    CompletionQueue* raw_{}; // default constructor doesnt initialize pointers to nullptr
+    NvmeDriver* driver_{};
 };
 
 }

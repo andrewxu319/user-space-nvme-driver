@@ -42,8 +42,8 @@ public:
     size_t capacity; // total capacity
 
 private:
-    static constexpr bool has_lock_{ std::is_same_v<Lock, NoLock> };
-    struct alignas(has_lock_ ? 0 : std::hardware_destructive_interference_size) SizeClass { // no lock => single threaded => false sharing doesnt matter
+    static constexpr bool has_lock_{ !std::is_same_v<Lock, NoLock> };
+    struct alignas(has_lock_ ? line : 0) SizeClass { // no lock => single threaded => false sharing doesnt matter
         Pool<MemoryRange, size_t, Lock> pool;
         size_t offset; // "base offset" for each class size. doesnt change after initialization
     };

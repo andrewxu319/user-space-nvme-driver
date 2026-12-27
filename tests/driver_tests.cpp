@@ -326,7 +326,7 @@ bool testOrphan(const std::string& bdf) {
     int failure_count{ };
 
     constexpr int attempts{ 30 };
-    std::vector<std::optional<Request::Handle>> reqs{ }; // this solves the problem of each Request::Handle going out of scope at the end of its loop iteration. move them into a persistent owning array
+    std::vector<Request::Handle> reqs{ }; // this solves the problem of each Request::Handle going out of scope at the end of its loop iteration. move them into a persistent owning array
     reqs.reserve(depth - 1);
     std::array<int, attempts> output{ }; // same lifetime issue but for i. set to -1 if the attempt succeeds
     std::ranges::iota(output, 0);

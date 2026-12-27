@@ -13,16 +13,16 @@ struct Config {
     std::array<size_t, PolicyT::num_size_classes> cache_capacities;
 
     /***
-    the following configures which capabilities are enabled, but not how many threads use each
+    the following configures what to support, but not how many threads use each
     ***/
-    // how the client submits sqes
-    bool ring_submission;
-    bool direct_submission;
+    bool client_submitters;
+    bool reactor_submitters; // only use this if there are at least 2. otherwise no point adding a ring in between when you can just get a private sq
+    bool client_completers;
+    // bool reactor_completers;
 
-    // who runs the callback functions
-    bool reactor_callback;
-    bool client_callback;
-    bool worker_callback; // a separate callback thread
+    size_t max_num_client_submitters;
+
+    size_t submission_ring_capacity;
 };
 
 }

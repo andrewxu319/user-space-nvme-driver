@@ -15,18 +15,24 @@
 
 #include <chrono>
 #include <cstddef>
+#include <new>
 #include <type_traits>
+
+namespace nvme_driver
+{
 
 using Qid  = uint16_t;
 using Iova = uint64_t;
 using Time = std::chrono::steady_clock::duration; // store this to make it trivially default constructible
 
+inline constexpr size_t line{ std::hardware_destructive_interference_size };
+
 struct Empty {
     constexpr Empty() noexcept = default;
-    
+
     // make this constructor so conditional variables can be constructor normally when valid without crazy syntax
     template <typename... Args>
-    constexpr Empty(Args&&...) noexcept {}
+    constexpr Empty(Args&&...) noexcept { }
 };
 
 template <typename T, bool C>
@@ -233,3 +239,5 @@ enum nvme_virt_mgmt_act {
     NVME_VIRT_MGMT_ACTION_SECONDARY_ASSIGN_FLEXIBLE = 0x8,
     NVME_VIRT_MGMT_ACTION_SECONDARY_ONLINE          = 0x9,
 };
+
+}

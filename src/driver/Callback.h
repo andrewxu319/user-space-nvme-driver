@@ -24,7 +24,7 @@ concept IsValidCallbackFn = std::is_nothrow_invocable_v<FnType, T*, Request&>;
  */
 class Callback {
 public:
-    using Fn = void (*)(void* ctx, const Request& req);
+    using Fn = void (*)(void* ctx, const Request& req) noexcept;
 
     constexpr Callback() noexcept = default; // uninitialized
     constexpr Callback(Fn fn, void* ctx) noexcept; // make it constexpr so we can make() at compile time e.g. put it time in a constinit variable
@@ -67,7 +67,7 @@ constexpr Callback Callback::make(T* ctx) noexcept {
             // cast non-const storage back to original type, whether it's const or not
             std::invoke(F, static_cast<T*>(ctx), req);
         },
-        const_cast<void*>(static_cast<const void*>(ctx)) // unconditional remove const for storage. otherwise compilation error if you pass a const pointer
+        const_cast<void*>(static_cast<const void*>(ctx)) // unconditionally remove const for storage. otherwise compilation error if you pass a const pointer
     };
 }
 

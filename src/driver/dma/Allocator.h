@@ -7,6 +7,7 @@
 #include "utils/types.h"
 
 #include <sys/mman.h>
+#include <stdexcept>
 
 // random dma comments
 // TODO: assert that it's page-aligned
@@ -66,7 +67,7 @@ Allocator<Policy>::Allocator(iommu_ctx* iommu_context, Args&&... args)
         logging::checkStatus(iommu_map_vaddr(iommu_context, base_vaddr_, alloc_size_, &base_iova_, 0x0));
     } catch (...) {
         munmap(base_vaddr_, alloc_size_);
-        throw;
+        throw std::runtime_error("DMA Allocator initialization failed!");
     }
 }
 

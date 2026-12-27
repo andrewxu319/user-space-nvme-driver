@@ -43,8 +43,8 @@ std::expected<Cqe, SubmissionQueue::Status> SubmissionQueue::submitIoCmdSync(con
     return req.cqe;
 }
 
-std::expected<Request::Handle, SubmissionQueue::Status> SubmissionQueue::submitIoCmdAsync(const IoSqe& cmd, Callback callback) {
-    Request::Handle req_handle{ post(cmd, callback) };
+std::expected<Request::Handle, SubmissionQueue::Status> SubmissionQueue::submitIoCmdAsync(const IoSqe& cmd, Callback callback, Callback client_callback) {
+    Request::Handle req_handle{ post(cmd, callback, client_callback) };
     if (!req_handle) {
         return std::unexpected(Status::Full);
     }
@@ -77,7 +77,7 @@ Request::Handle SubmissionQueue::post(const IoSqe& sqe, Callback callback, Callb
     }
     req->sqe.setCid(cid);
 
-    num_free_++;
+    num_free_--;
 
     entries_[tail_] = req->sqe;
 

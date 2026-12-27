@@ -6,6 +6,7 @@
 #include <vfn/nvme.h>
 
 #include <cstring>
+#include <stdexcept>
 
 namespace nvme_driver
 {
@@ -62,6 +63,7 @@ NvmeCtrl::NvmeCtrl(const std::string& bdf)
         }
     } catch (...) {
         nvme_close(&raw_);
+        throw std::runtime_error("NvmeCtrl initialization failed!");
     }
 }
 
