@@ -19,6 +19,6 @@ template <typename T>
 concept NullableOptional = std::constructible_from<T, std::nullopt_t> && std::equality_comparable_with<T, std::nullopt_t>;
 
 template <typename T>
-concept Nullable = NullablePtr || NullableOptional;
+concept Nullable = (NullablePtr<T> || NullableOptional<T>);
 
 }

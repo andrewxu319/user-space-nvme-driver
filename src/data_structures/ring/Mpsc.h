@@ -1,5 +1,6 @@
-// THIS IS A PLACEHOLDER. CODE IS IDENTICAL TO SPSC
+// THIS IS A PLACEHOLDER. CODE IS IDENTICAL TO Mpsc
 
+#include "data_structures/ring/Ring.h"
 #include "utils/types.h"
 
 #include <array>
@@ -8,9 +9,9 @@
 #include <optional>
 
 template <typename T, size_t Capacity>
-class Spsc {
+class Mpsc {
 public:
-    Spsc();
+    Mpsc();
     bool push(T item) noexcept;
     std::conditional_t<Nullable<T>, T, std::optional<T>> pop() noexcept;
     bool isEmpty() noexcept;
@@ -26,13 +27,13 @@ private:
 };
 
 template <typename T, size_t Capacity>
-Spsc<T, Capacity>::Spsc()
+Mpsc<T, Capacity>::Mpsc()
     : data_{ },
       start_{ 0 },
       end_{ 0 } { }
 
 template <typename T, size_t Capacity>
-bool Spsc<T, Capacity>::push(T item) noexcept { // if T is moveable, it gets move constructed into item
+bool Mpsc<T, Capacity>::push(T item) noexcept { // if T is moveable, it gets move constructed into item
     size_t end_local{ end_.load(std::memory_order_relaxed) };
     size_t start_local{ start_.load(std::memory_order_acquire) };
     // theres a chance we pop now => false failure
@@ -46,7 +47,7 @@ bool Spsc<T, Capacity>::push(T item) noexcept { // if T is moveable, it gets mov
 }
 
 template <typename T, size_t Capacity>
-std::conditional_t<Nullable<T>, T, std::optional<T>> Spsc<T, Capacity>::pop() noexcept {
+std::conditional_t<Nullable<T>, T, std::optional<T>> Mpsc<T, Capacity>::pop() noexcept {
     size_t start_local{ start_.load(std::memory_order_relaxed) };
     size_t end_local{ end_.load(std::memory_order_acquire) };
     if (start_local == end_local) {
@@ -64,12 +65,12 @@ std::conditional_t<Nullable<T>, T, std::optional<T>> Spsc<T, Capacity>::pop() no
 }
 
 template <typename T, size_t Capacity>
-bool Spsc<T, Capacity>::isEmpty() noexcept {
+bool Mpsc<T, Capacity>::isEmpty() noexcept {
     return start_.load(std::memory_order_relaxed) == end_.load(std::memory_order_relaxed);
 }
 
 template <typename T, size_t Capacity>
-bool Spsc<T, Capacity>::isFull() noexcept {
+bool Mpsc<T, Capacity>::isFull() noexcept {
     return ((end_.load(std::memory_order_relaxed) + 1) % arr_capacity_) == start_.load(std::memory_order_relaxed);
 }
 

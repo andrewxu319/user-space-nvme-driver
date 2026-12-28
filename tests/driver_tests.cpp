@@ -23,8 +23,8 @@ namespace nvme_driver::testing::driver
 
 bool testFlush(const std::string& bdf) {
     NvmeDriver driver{ bdf };
-    CqHandle cq{ *driver.makeCq(32) };
-    SqHandle sq{ *driver.makeSq(32, cq) };
+    CqHandle cq{ driver.makeCq(32) };
+    SqHandle sq{ driver.makeSq(32, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     auto cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Flush, Sqe::Psdt::Prp, false, false, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
@@ -37,8 +37,8 @@ bool testFlush(const std::string& bdf) {
 
 bool testWriteReadOneBlock(const std::string& bdf) {
     NvmeDriver driver{ bdf };
-    CqHandle cq{ *driver.makeCq(32) };
-    SqHandle sq{ *driver.makeSq(32, cq) };
+    CqHandle cq{ driver.makeCq(32) };
+    SqHandle sq{ driver.makeSq(32, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     size_t lba{ driver.lba };
@@ -87,8 +87,8 @@ bool testWriteReadOneBlock(const std::string& bdf) {
 
 bool testWriteReadMultiPage(const std::string& bdf) {
     NvmeDriver driver{ bdf };
-    CqHandle cq{ *driver.makeCq(32) };
-    SqHandle sq{ *driver.makeSq(32, cq) };
+    CqHandle cq{ driver.makeCq(32) };
+    SqHandle sq{ driver.makeSq(32, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 65536u }>>(std::array{ 4uz }) };
 
     size_t lba{ driver.lba };
@@ -163,8 +163,8 @@ bool testWriteReadMultiPage(const std::string& bdf) {
 
 bool testAsync(const std::string& bdf) {
     NvmeDriver driver{ bdf };
-    CqHandle cq{ *driver.makeCq(32) };
-    SqHandle sq{ *driver.makeSq(32, cq) };
+    CqHandle cq{ driver.makeCq(32) };
+    SqHandle sq{ driver.makeSq(32, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     size_t lba{ driver.lba };
@@ -238,8 +238,8 @@ bool testAsync(const std::string& bdf) {
 bool testSqFull(const std::string& bdf) {
     NvmeDriver driver{ bdf };
     constexpr uint32_t depth{ 4 };
-    CqHandle cq{ *driver.makeCq(depth) };
-    SqHandle sq{ *driver.makeSq(depth, cq) };
+    CqHandle cq{ driver.makeCq(depth) };
+    SqHandle sq{ driver.makeSq(depth, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 32uz }) };
 
     size_t lba{ driver.lba };
@@ -307,8 +307,8 @@ bool testSqFull(const std::string& bdf) {
 bool testOrphan(const std::string& bdf) {
     NvmeDriver driver{ bdf };
     constexpr uint32_t depth{ 4 };
-    CqHandle cq{ *driver.makeCq(depth) };
-    SqHandle sq{ *driver.makeSq(depth, cq) };
+    CqHandle cq{ driver.makeCq(depth) };
+    SqHandle sq{ driver.makeSq(depth, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     size_t lba{ driver.lba };

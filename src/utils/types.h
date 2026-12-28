@@ -25,8 +25,7 @@ using Qid  = uint16_t;
 using Iova = uint64_t;
 using Time = std::chrono::steady_clock::duration; // store this to make it trivially default constructible
 
-inline constexpr size_t line{ std::hardware_destructive_interference_size };
-
+template <typename T = void>
 struct Empty {
     constexpr Empty() noexcept = default;
 
@@ -36,7 +35,7 @@ struct Empty {
 };
 
 template <typename T, bool C>
-using ConditionalVar = std::conditional_t<C, T, Empty>;
+using ConditionalVar = std::conditional_t<C, T, Empty<T>>; // template Empty so we allow multiple adjacent Empty's. otherwise multiple objects of the same type can't take the same address
 
 #define NVME_FIELD_GET(value, name) \
     (((value) >> NVME_##name##_SHIFT) & NVME_##name##_MASK)

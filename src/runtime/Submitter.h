@@ -4,8 +4,7 @@
 #pragma once
 
 #include "driver/Callback.h"
-#include "runtime/Channel.h"
-#include "runtime/Config.h"
+#include "runtime/Runtime.h"
 #include "utils/types.h"
 
 #include <atomic>
@@ -14,23 +13,41 @@
 namespace nvme_driver::runtime
 {
 
+// have this base class so Completer can access num_in_flight without templating on config
+struct SubmitterCtxBase {
+    alignas(line) std::atomic<size_t> num_in_flight; // used by drain()
+private:
+    [[maybe_unused]] char padding_[line - sizeof(num_in_flight)]; // pad manually. too tricky to manage alignment for ConditionalVars
+}
+
 template <Config config>
-struct SubmitterCtx {
+struct SubmitterCtx : public SubmitterCtxBase {
     // different threads might access the fields at the same time & write to num_in_flight
     // TODO: figure out whether to align sq and completer to cache line
     [[no_unique_address]] ConditionalVar<SqHandle, config.client_submitters> sq;
-    [[no_unique_address]] ConditionalVar<Completer<Agent::Client, config>*, config.client_completers> completer;
-    alignas(line) std::atomic<size_t> num_in_flight; // used by drain()
+    [[no_unique_address]] ConditionalVar<void*, config.client_completers> completer; // one of two types
 
-    // only used when config.client_completers
-    static void reap_callback_fn(SubmitterCtx<config>* ctx, const Request& req) noexcept {
+    SubmitterCtx(ConditionalVar<SqHandle, config.client_submitters> sq, ConditionalVar<void*, config.client_completers> completer)
+        : num_in_flight{ },
+          sq{ sq },
+          completer{ completer } { }
+
+    // need two levels of callbacks even in reactor completion, because the reactor needs to decrement in flight counter at the end
+    template <bool share_completer>
+    static void reap_callback_fn(SubmitterCtxBase* ctx, Request& req) noexcept {
         if contexpr (config.client_completers) {
-            assert(completer);
-            // we should be in Reactor, in reap()
-            Completer<Agent::Client, config>* completer{ ctx->completer };
-            completer->pushRing(&req); // req passes client_callback to completer
+            SubmitterCtx<config>* ctx_typed{ static_cast<SubmitterCtx<config>*>(ctx) }; // need to pass a base ctx to prevent static_cast between the base and derived (they start at different addresses within the struct)
+            Completer<share_completer>* completer{ static_cast<Completer<share_completer>*>(ctx_typed->completer) };
+            bool status{ completer->pushRing(&req) }; // req passes client_callback to completer
+            if (!status) {
+                // TODO
+            }
         } else {
-            // not sure? might need an extra complete() function to decrement submitter's in_flight counter => 2 callbacks either way
+            {
+                Request::Handle req_handle{ &req };
+                req.client_callback();
+            }
+            ctx->num_in_flight.fetch_sub(1, std::memory_order_release);
         }
     };
 };
@@ -66,14 +83,10 @@ bool Submitter<mode, config>::submit(const IoSqe& cmd, Callback client_callback)
     // construct reap_callback in the reactor to make the pool smaller
 
     if constexpr (mode.submitter == Agent::Client) {
-        std::expected<Request::Handle, SubmissionQueue::Status> req_expected;
-        if constexpr (mode.completer == Agent::Client) {
-            // thread-safe because this sq is private to us
-            Callback reap_callback{ Callback::make<SubmitterCtx<config>::reap_callback_fn, SubmitterCtx<config>>{ ctx_ } }; // pointer access optimized away
-            req_expected = ctx_->sq->submitIoCmdAsync(cmd, reap_callback, client_callback);
-        } else {
-            req_expected = ctx_->sq->submitIoCmdAsync(cmd, client_callback);
-        }
+        // thread-safe because this sq is private to us
+        Callback reap_callback{ Callback::make<SubmitterCtxBase::reap_callback_fn<mode.share_completer>, SubmitterCtxBase>{ ctx_ } }; // pointer access optimized away
+        auto req_expected{ ctx_->sq->submitIoCmdAsync(cmd, reap_callback, client_callback) };
+
         if (!req_expected.has_value) {
             return false;
         }
@@ -85,7 +98,7 @@ bool Submitter<mode, config>::submit(const IoSqe& cmd, Callback client_callback)
         }
     }
 
-    ctx_->num_in_flight.fetch_add(1, std::memory_order_relaxed); // TODO: think more about ordering
+    ctx_->num_in_flight.fetch_add(1, std::memory_order_release);
 
     return true;
 }

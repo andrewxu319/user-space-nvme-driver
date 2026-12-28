@@ -29,8 +29,8 @@ class NvmeDriver {
 public:
     explicit NvmeDriver(const std::string& bdf = "0000:01:00.0"); // bus, device, function
 
-    std::optional<CqHandle> makeCq(uint32_t depth);
-    std::optional<SqHandle> makeSq(uint32_t depth, CqHandle& cq);
+    CqHandle makeCq(uint32_t depth);
+    SqHandle makeSq(uint32_t depth, CqHandle& cq);
 
     template <RangeAllocationPolicy Policy, typename... Args>
     dma::Allocator<Policy> makeDmaAllocator(Args&&... args);

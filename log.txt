@@ -290,3 +290,13 @@ i always end up needing to put `requires` after function signature because i def
 using references instead of pointers guarantees validity
 
 std::optional vs handle (like `SqHandle`) that has an invalid state
+
+the completer technically doesnt need to have the whole config i think, just the current channel's mode. howver, then it needs to do some reinterpret casting to find the sq's in flight counter (i can put it at the start of the struct so its position is consistent)
+
+use base classes to hide templates so different specialization appear as one type
+only works if base class references are not used to access template-dependent stuff
+
+manually doing struct memory layout (esp with conditional variables)
+
+for trivially copyable small types (ie without moving), spsc and spmc are exactly the same except pop() => share the same class?
+batched popping for queues

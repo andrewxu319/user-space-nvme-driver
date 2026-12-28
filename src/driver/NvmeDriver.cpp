@@ -51,7 +51,7 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
     cqids_.allocate(); // get qid 0
 }
 
-std::optional<CqHandle> NvmeDriver::makeCq(uint32_t depth) {
+CqHandle NvmeDriver::makeCq(uint32_t depth) {
     Qid cqid;
     {
         std::scoped_lock l{ cqs_mutex_ };
@@ -59,7 +59,7 @@ std::optional<CqHandle> NvmeDriver::makeCq(uint32_t depth) {
     }
     assert(cqid > 0);
     if (cqid == cqids_.full_marker) {
-        return std::nullopt;
+        return CqHandle{};
     }
 
     static constexpr std::optional<uint16_t> interrupt_vector{ std::nullopt }; // maybe implement later
@@ -78,13 +78,13 @@ std::optional<CqHandle> NvmeDriver::makeCq(uint32_t depth) {
 
     // can't use make_optional because constructor is private => std::optional can't call it
     // return value is a temporary => goes in move constructor automatically
-    return CqHandle{ cq, *this };
+    return { cq, *this };
 }
 
-std::optional<SqHandle> NvmeDriver::makeSq(uint32_t depth, CqHandle& cq_handle) {
+SqHandle NvmeDriver::makeSq(uint32_t depth, CqHandle& cq_handle) {
     assert(cq_handle && "Invalid CQ handle!");
     if (!cq_handle) {
-        return std::nullopt;
+        return SqHandle{};
     }
 
     Qid sqid;
@@ -94,7 +94,7 @@ std::optional<SqHandle> NvmeDriver::makeSq(uint32_t depth, CqHandle& cq_handle) 
     }
     assert(sqid > 0);
     if (sqid == sqids_.full_marker) {
-        return std::nullopt;
+        return SqHandle{};
     }
 
     sqs_[sqid].emplace(ctrl_, sqid, depth, doorbell_stride_, *cq_handle);
@@ -110,7 +110,7 @@ std::optional<SqHandle> NvmeDriver::makeSq(uint32_t depth, CqHandle& cq_handle) 
 
     // can't do rvo because constructor is private => std::optional can't call it
     // return value is a temporary => goes in move constructor automatically
-    return SqHandle{ sq, *this };
+    return { sq, *this };
 }
 
 void NvmeDriver::destroyCq(Qid qid) {

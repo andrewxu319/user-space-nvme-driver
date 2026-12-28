@@ -104,10 +104,10 @@ consteval size_t countLatches(const Arrs&... arrs) {
     size_t count{ };
     auto fn{
         [&](const auto& arr) {
-            for (const Op& op : arr) {
-                count = std::max(op.latch_idx + 1, count);
-            }
+        for (const Op& op : arr) {
+            count = std::max(op.latch_idx + 1, count);
         }
+    }
     };
     (fn(arrs), ...);
     return count;
@@ -232,8 +232,8 @@ bool testCacheEmptyFull(const std::string& bdf) {
 
     /////////////////////////////////////////////////////
     // copied from testing::driver::testWriteReadOneBlock
-    CqHandle cq{ *driver.makeCq(32) };
-    SqHandle sq{ *driver.makeSq(32, cq) };
+    CqHandle cq{ driver.makeCq(32) };
+    SqHandle sq{ driver.makeSq(32, cq) };
 
     constexpr uint32_t num_blocks{ 1 };
     constexpr uint32_t arr_size_bytes{ 512 };
@@ -251,11 +251,11 @@ bool testCacheEmptyFull(const std::string& bdf) {
 
     // send write request
     auto wr_cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
-                                                           1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                           0, // slba upper 32 bits
-                                                           (num_blocks - 1) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
-                                                           0, 0, 0 },
-                                                         std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+                                                    1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                    0, // slba upper 32 bits
+                                                    (num_blocks - 1) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
+                                                    0, 0, 0 },
+                                                  std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(wr_cqe_req_expected.has_value());
     const Cqe& wr_cqe{ *wr_cqe_req_expected };
     logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
@@ -263,11 +263,11 @@ bool testCacheEmptyFull(const std::string& bdf) {
 
     // send read request
     auto rd_cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
-                                                           1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                           0, // slba upper 32 bits
-                                                           num_blocks - 1, // nlb = num_blocks - 1, fua = 0, lr = 0
-                                                           0, 0, 0 },
-                                                         std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+                                                    1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                    0, // slba upper 32 bits
+                                                    num_blocks - 1, // nlb = num_blocks - 1, fua = 0, lr = 0
+                                                    0, 0, 0 },
+                                                  std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
     logging::checkCondition(rd_cqe_req_expected.has_value());
     const Cqe& rd_cqe{ *rd_cqe_req_expected };
     logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
