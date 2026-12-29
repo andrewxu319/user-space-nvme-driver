@@ -9,7 +9,8 @@
 namespace nvme_driver::data_structures::ring
 {
 
-// concept Ring;
+template <typename T>
+concept Ring = true;
 
 // if ring holds a Nullable, pop() returns T instead of std::optional<T>. i don't think anyone will pass an optional to a ring though
 template <typename T>

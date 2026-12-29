@@ -11,8 +11,12 @@
 #include <atomic>
 #include <bit>
 #include <optional>
+#include <vector>
 
-template <typename T, size_t Capacity>
+namespace nvme_driver::data_structures::ring
+{
+
+template <typename T, size_t Capacity, bool Inline = true>
 class Spmc {
 public:
     Spmc();
@@ -23,21 +27,25 @@ public:
 
 private:
     static constexpr size_t arr_capacity_{ Capacity + 1 };
-    std::array<T, arr_capacity_> data_;
+    std::conditional_t<Inline, std::array<T, arr_capacity_>, std::vector<T>> data_; // if not inlined, data_ gets its own cache line => vector's extra storage doesnt matter. using this instead of unique_ptr<array> simplifies the code
     alignas(line) std::atomic<size_t> start_; // exclusive
     alignas(line) std::atomic<size_t> end_; // inclusive
 
     static_assert(std::has_single_bit(arr_capacity_), "Ring capacity must be one less than a power of 2!");
 };
 
-template <typename T, size_t Capacity>
-Spmc<T, Capacity>::Spmc()
+template <typename T, size_t Capacity, bool Inline>
+Spmc<T, Capacity, Inline>::Spmc()
     : data_{ },
       start_{ 0 },
-      end_{ 0 } { }
+      end_{ 0 } {
+    if constexpr (!Inline) {
+        data_.resize(Capacity);
+    }
+}
 
-template <typename T, size_t Capacity>
-bool Spmc<T, Capacity>::push(T item) noexcept { // if T is moveable, it gets move constructed into item
+template <typename T, size_t Capacity, bool Inline>
+bool Spmc<T, Capacity, Inline>::push(T item) noexcept { // if T is moveable, it gets move constructed into item
     size_t end_local{ end_.load(std::memory_order_relaxed) };
     size_t start_local{ start_.load(std::memory_order_acquire) };
     // theres a chance we pop now => false failure
@@ -50,8 +58,8 @@ bool Spmc<T, Capacity>::push(T item) noexcept { // if T is moveable, it gets mov
     return true;
 }
 
-template <typename T, size_t Capacity>
-std::conditional_t<Nullable<T>, T, std::optional<T>> Spmc<T, Capacity>::pop() noexcept {
+template <typename T, size_t Capacity, bool Inline>
+std::conditional_t<Nullable<T>, T, std::optional<T>> Spmc<T, Capacity, Inline>::pop() noexcept {
     size_t start_local{ start_.load(std::memory_order_relaxed) };
     size_t end_local{ end_.load(std::memory_order_acquire) };
     if (start_local == end_local) {
@@ -68,16 +76,18 @@ std::conditional_t<Nullable<T>, T, std::optional<T>> Spmc<T, Capacity>::pop() no
     return result;
 }
 
-template <typename T, size_t Capacity>
-bool Spmc<T, Capacity>::isEmpty() noexcept {
+template <typename T, size_t Capacity, bool Inline>
+bool Spmc<T, Capacity, Inline>::isEmpty() noexcept {
     return start_.load(std::memory_order_relaxed) == end_.load(std::memory_order_relaxed);
 }
 
-template <typename T, size_t Capacity>
-bool Spmc<T, Capacity>::isFull() noexcept {
+template <typename T, size_t Capacity, bool Inline>
+bool Spmc<T, Capacity, Inline>::isFull() noexcept {
     return ((end_.load(std::memory_order_relaxed) + 1) % arr_capacity_) == start_.load(std::memory_order_relaxed);
 }
 
 // T& operator[] (size_t idx) {
 //	return data_[(start_ + idx + 1) % arr_capacity_ ];
 // }
+
+}

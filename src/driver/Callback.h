@@ -33,19 +33,20 @@ public:
 
     // create a Callback object from a function
     template <auto F, typename T> // function, context type
-    requires IsValidCallbackFn<decltype(F), T>
+    requires (IsValidCallbackFn<decltype(F), T>)
     static constexpr Callback make(T* ctx) noexcept;
 
     static const Callback nop; // constexpr
 
+    void* ctx;
+
 private:
     Fn fn_;
-    void* ctx_;
 };
 
 constexpr Callback::Callback(Fn fn, void* ctx) noexcept
     : fn_{ fn },
-      ctx_{ ctx } {
+      ctx{ ctx } {
 }
 
 // constexpr fn/variable can only be used in header at compile time if they're visible to header at compile time
@@ -54,19 +55,19 @@ constexpr Callback Callback::nop{ [](void*, const Request&) noexcept { }, nullpt
 
 inline void Callback::operator()(Request& req) const noexcept {
     assert(fn_);
-    fn_(ctx_, req);
+    fn_(ctx, req);
 }
 
 // to pass a const pointer (let's say const std::string*), do: make<..., const std::string>(...). T can also be automatically deduced & match ctx's constness
 template <auto F, typename T>
-requires IsValidCallbackFn<decltype(F), T>
+requires (IsValidCallbackFn<decltype(F), T>)
 constexpr Callback Callback::make(T* ctx) noexcept {
     return {
         [](void* ctx, const Request& req) noexcept { // type erasure!!
-            // turn any callable (one of many callabla types) into a function pointer
-            // cast non-const storage back to original type, whether it's const or not
-            std::invoke(F, static_cast<T*>(ctx), req);
-        },
+        // turn any callable (one of many callabla types) into a function pointer
+        // cast non-const storage back to original type, whether it's const or not
+        std::invoke(F, static_cast<T*>(ctx), req);
+    },
         const_cast<void*>(static_cast<const void*>(ctx)) // unconditionally remove const for storage. otherwise compilation error if you pass a const pointer
     };
 }

@@ -14,7 +14,7 @@
 
 /**
  * fancy todo's:
- * * in makeChannel(), check channel mode against config to make sure mode is valid at compile time
+ * * in makeChannel(), check channel channel against config to make sure channel is valid at compile time
  */
 
 #pragma once
@@ -22,7 +22,8 @@
 #include "data_structures/ring/Mpsc.h"
 #include "driver/NvmeDriver.h"
 #include "memory_allocators/Pool.h"
-#include "runtime/Runtime.h"
+#include "runtime/Config.h"
+#include "runtime/Submitter.h"
 #include "utils/types.h"
 
 #include <mutex>
@@ -49,18 +50,24 @@ public:
     Reactor& operator=(Reactor&& other) noexcept = delete;
 
     // specialization doesn't work because it can't change function parameters
-    template <ChannelMode mode>
-    Submitter<mode, config> makeSubmitter(uint32_t sq_depth, Completer<mode.share_completer>& completer)
-        requires (mode.submitter == Agent::Client && mode.completer == Agent::Client);
-    template <ChannelMode mode>
-    Submitter<mode, config> makeSubmitter(uint32_t sq_depth)
-        requires (mode.submitter == Agent::Client && mode.completer == Agent::Reactor);
-    template <ChannelMode mode>
-    Submitter<mode, config> makeSubmitter(Completer<mode.share_completer>& completer)
-        requires (mode.submitter == Agent::Reactor && mode.completer == Agent::Client);
-    template <ChannelMode mode>
-    Submitter<mode, config> makeSubmitter()
-        requires (mode.submitter == Agent::Reactor && mode.completer == Agent::Reactor);
+    template <Channel channel>
+    std::optional<Submitter<channel, config>> makeSubmitter(uint32_t sq_depth, Completer<channel>& completer); // convenient version that works for all channel configurations
+    template <Channel channel>
+    std::optional<Submitter<channel, config>> makeSubmitter(uint32_t sq_depth)
+        requires (channel.submitter == Agent::Client && channel.completer == Agent::Reactor);
+    template <Channel channel>
+    std::optional<Submitter<channel, config>> makeSubmitter(Completer<channel>& completer)
+        requires (channel.submitter == Agent::Reactor && channel.completer == Agent::Client);
+    template <Channel channel>
+    std::optional<Submitter<channel, config>> makeSubmitter()
+        requires (channel.submitter == Agent::Reactor && channel.completer == Agent::Reactor);
+
+    template <Channel channel>
+    Completer<channel> makeCompleter()
+        requires (channel.completer == Agent::Client);
+
+    void deallocateSubmitterCtx(SubmitterCtx<config>* ctx);
+    void deallocateCompleterCtx(CompleterRingBytes* ring); // take the bytes to avoid unnecessary template bloat
 
     // CALLED BY SUBMITTER THREAD
     bool pushSubmissionRing(IoSqe cmd, Callback client_callback, SubmitterCtx<config>* ctx) noexcept; // pass pointer instead of index to save some arithmetic
@@ -68,63 +75,73 @@ public:
     void run(std::stop_token stop_token); // continuously poll
 
 private:
-    Pool<SubmitterCtx<config>, size_t, std::mutex, config::max_num_client_submitters> submitter_context_pool_; // used to create / destroy submitters. alloc/dealloc are not hot path, but access is, so we put it on the stack
+    // used to create / destroy submitters/completers. alloc/dealloc are not hot path, but access is, so we put it on the stack
+    Pool<SubmitterCtx<config>, size_t, std::mutex, config.max_num_client_submitters> submitter_ctx_pool_;
+    Pool<CompleterRingBytes, size_t, std::mutex, config.max_num_client_completers> completer_ctx_pool_; // store raw bytes because completer rings have differing types (but same size)
 
-    // shared cq mode
+    // shared cq channel
     struct SubmissionRingEntry {
         IoSqe cmd;
         Callback client_callback;
         SubmitterCtx<config>* ctx;
     };
-    using SubmissionRing = data_structures::ring::Mpsc<SubmissionRingEntry, config::submission_ring_capacity>;
+    using SubmissionRing = data_structures::ring::Mpsc<SubmissionRingEntry, config.submission_ring_capacity>;
     [[no_unique_address]] ConditionalVar<SubmissionRing, config.reactor_submitters> submission_ring_; // assume at least 2 producers bc otherwise no point using a shared sq
-    CompletionQueue cq_;
-    [[no_unique_address]] ConditionalVar<SubmissionQueue, config.reactor_submitter> shared_sq_;
+    CqHandle cq_;
+    [[no_unique_address]] ConditionalVar<SqHandle, config.reactor_submitters> shared_sq_;
 
     NvmeDriver& driver_;
 };
 
 template <Config config>
 Reactor<config>::Reactor(NvmeDriver& driver, uint32_t cq_depth, uint32_t shared_sq_depth)
-    : submitter_context_pool_{ },
+    : submitter_ctx_pool_{ },
+      completer_ctx_pool_{ },
       submission_ring_{ },
       cq_{ driver.makeCq(cq_depth) },
       shared_sq_{ driver.makeSq(shared_sq_depth, cq_) },
       driver_{ driver } { }
 
 template <Config config>
-template <ChannelMode mode>
-std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter(uint32_t sq_depth, Completer<mode.share_completer>& completer)
-    requires (mode.submitter == Agent::Client && mode.completer == Agent::Client)
-{ // clang-format off
-    Submitter<mode, config>* ptr{
-        submitter_context_pool_.allocate([&]() { // must conditioanlly initialize this field because makeSq() has side effects
+template <Channel channel>
+std::optional<Submitter<channel, config>> Reactor<config>::makeSubmitter(uint32_t sq_depth, Completer<channel>& completer) {
+    if constexpr (channel.submitter == Agent::Client && channel.completer == Agent::Reactor) {
+        return makeSubmitter(sq_depth);
+    } else if constexpr (channel.submitter == Agent::Reactor && channel.completer == Agent::Reactor) {
+        return makeSubmitter(completer);
+    } else if constexpr (channel.submitter == Agent::Reactor && channel.completer == Agent::Reactor) {
+        return makeSubmitter();
+    } else {
+        // clang-format off
+    Submitter<channel, config>* ptr{
+        submitter_ctx_pool_.allocate([&]() { // must conditioanlly initialize this field because makeSq() has side effects
             if constexpr (config.client_submitters) {
                 return driver_.makeSq(sq_depth, cq_);
             } else {
-                return { };
+                return Empty<SqHandle>{ };
             }
         }(),
         &completer,
         0).first
     }; // clang-format on
-    if (!ptr) {
-        return std::nullopt;
+        if (!ptr) {
+            return std::nullopt;
+        }
+        return std::make_optional<Submitter<channel, config>>(*ptr);
     }
-    return std::make_optional<Submitter<mode, config>>{ *ptr };
 }
 
 template <Config config>
-template <ChannelMode mode>
-std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter(uint32_t sq_depth)
-    requires (mode.submitter == Agent::Client && mode.completer == Agent::Reactor)
+template <Channel channel>
+std::optional<Submitter<channel, config>> Reactor<config>::makeSubmitter(uint32_t sq_depth)
+    requires (channel.submitter == Agent::Client && channel.completer == Agent::Reactor)
 { // clang-format off
-    Submitter<mode, config>* ptr{
-        submitter_context_pool_.allocate([&]() { // must conditioanlly initialize this field because makeSq() has side effects
+    Submitter<channel, config>* ptr{
+        submitter_ctx_pool_.allocate([&]() { // must conditioanlly initialize this field because makeSq() has side effects
             if constexpr (config.client_submitters) {
                 return driver_.makeSq(sq_depth, cq_);
             } else {
-                return { };
+                return Empty<SqHandle>{ };
             }
         }(),
         nullptr,
@@ -133,16 +150,16 @@ std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter(uint32_t s
     if (!ptr) {
         return std::nullopt;
     }
-    return std::make_optional<Submitter<mode, config>>{ *ptr };
+    return std::make_optional<Submitter<channel, config>>(*ptr);
 }
 
 template <Config config>
-template <ChannelMode mode>
-std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter(Completer<mode.share_completer>& completer)
-    requires (mode.submitter == Agent::Reactor && mode.completer == Agent::Client)
+template <Channel channel>
+std::optional<Submitter<channel, config>> Reactor<config>::makeSubmitter(Completer<channel>& completer)
+    requires (channel.submitter == Agent::Reactor && channel.completer == Agent::Client)
 { // clang-format off
-    Submitter<mode, config>* ptr{
-        submitter_context_pool_.allocate(
+    Submitter<channel, config>* ptr{
+        submitter_ctx_pool_.allocate(
         decltype(SubmitterCtx<config>::sq){}, // do this just to avoid implicit conversion. recall that this field is a ConditionalVar
         &completer,
         0).first
@@ -150,16 +167,16 @@ std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter(Completer<
     if (!ptr) {
         return std::nullopt;
     }
-    return std::make_optional<Submitter<mode, config>>{ *ptr };
+    return std::make_optional<Submitter<channel, config>>(*ptr);
 }
 
 template <Config config>
-template <ChannelMode mode>
-std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter()
-    requires (mode.submitter == Agent::Reactor && mode.completer == Agent::Client)
+template <Channel channel>
+std::optional<Submitter<channel, config>> Reactor<config>::makeSubmitter()
+    requires (channel.submitter == Agent::Reactor && channel.completer == Agent::Reactor)
 { // clang-format off
-    Submitter<mode, config>* ptr{
-        submitter_context_pool_.allocate(
+    Submitter<channel, config>* ptr{
+        submitter_ctx_pool_.allocate(
         decltype(SubmitterCtx<config>::sq){}, // do this just to avoid implicit conversion. recall that this field is a ConditionalVar
         nullptr,
         0).first
@@ -167,40 +184,56 @@ std::optional<Submitter<mode, config>> Reactor<config>::makeSubmitter()
     if (!ptr) {
         return std::nullopt;
     }
-    return std::make_optional<Submitter<mode, config>>{ *ptr };
+    return std::make_optional<Submitter<channel, config>>(*ptr);
 }
 
 template <Config config>
-bool Reactor<config>::pushSubmissionRing(IoSqe cmd, Callback client_callback) noexcept {
+template <Channel channel>
+Completer<channel> Reactor<config>::makeCompleter()
+    requires (channel.completer == Agent::Client)
+{
+    auto* ring{ reinterpret_cast<Completer<channel>::Ring>(completer_ctx_pool_.allocate()) };
+    auto deleter{ [&](Completer<channel>::Ring* ring) {
+        completer_ctx_pool_.deallocate(reinterpret_cast<std::byte*>(ring));
+    } };
+    return Completer<channel>{ std::shared_ptr<typename Completer<channel>::Ring>{ ring, deleter } };
+}
+
+template <Config config>
+void Reactor<config>::deallocateSubmitterCtx(SubmitterCtx<config>* ctx) {
+    submitter_ctx_pool_.deallocate(ctx);
+}
+
+template <Config config>
+void Reactor<config>::deallocateCompleterCtx(CompleterRingBytes* ring) {
+    completer_ctx_pool_.deallocate(ring);
+}
+
+template <Config config>
+bool Reactor<config>::pushSubmissionRing(IoSqe cmd, Callback client_callback, SubmitterCtx<config>* ctx) noexcept {
     return submission_ring_.push({ cmd, client_callback });
 }
 
 template <Config config>
 void Reactor<config>::run(std::stop_token stop_token) {
+    std::optional<SubmissionRingEntry> entry_optional{ };
     while (!stop_token.stop_requested()) {
         if constexpr (config.reactor_submitters) {
             // alternate posting to sq & reaping from cq
-            if (auto entry_optional{ submission_ring_.pop() }) {
+            if (entry_optional || (entry_optional = submission_ring_.pop())) { // if there's a previous rejected entry, retry. otherwise, get a new entry
                 const SubmissionRingEntry& entry{ *entry_optional };
-                Callback reap_callback{ Callback::make<SubmitterCtx<config>::reap_callback_fn, SubmitterCtx<config>>{ entry.ctx } }; // pointer access optimized away
-
-                bool status{ };
+                Callback reap_callback{ Callback::make<SubmitterCtx<config>::reap_callback_fn, SubmitterCtx<config>>(entry.ctx) }; // pointer access optimized away
 
                 // submit to shared sq
                 // do this for both reactor & client completors, bc the callback determines how that part gets handled
-                auto req_expected{ shared_sq_.submitIoCmdAsync(entry.cmd, reap_callback, entry.client_callback) };
-                status = req_expected.has_value();
-                if (status) {
+                auto req_expected{ shared_sq_->submitIoCmdAsync(entry.cmd, reap_callback, entry.client_callback) };
+                if (req_expected) {
                     req_expected->release();
                 }
-
-                if (!status) { // queue full
-                    // TODO: notify submitter? retry?
-                    continue;
-                }
+                // else, sq full. we need to reap & retry with the same entry
             }
         }
-        cq_.reap();
+        cq_->reap();
     }
 }
 }

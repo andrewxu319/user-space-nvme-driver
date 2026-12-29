@@ -25,6 +25,8 @@ using Qid  = uint16_t;
 using Iova = uint64_t;
 using Time = std::chrono::steady_clock::duration; // store this to make it trivially default constructible
 
+inline constexpr size_t line{ std::hardware_destructive_interference_size };
+
 template <typename T = void>
 struct Empty {
     constexpr Empty() noexcept = default;

@@ -1,3 +1,5 @@
+// TODO: dont template on the entire Config / Channel struct
+
 #pragma once
 
 #include "driver/dma/Allocator.h"
@@ -7,11 +9,7 @@
 namespace nvme_driver::runtime
 {
 
-template <RangeAllocationPolicy PolicyT>
 struct Config {
-    using Policy = PolicyT;
-    std::array<size_t, PolicyT::num_size_classes> cache_capacities;
-
     /***
     the following configures what to support, but not how many threads use each
     ***/
@@ -21,7 +19,8 @@ struct Config {
     // bool reactor_completers;
 
     size_t max_num_client_submitters;
-
+    size_t max_num_client_completers;
+    
     size_t submission_ring_capacity;
 };
 
@@ -32,16 +31,11 @@ enum class Agent {
     Reactor
 };
 
-struct ChannelMode {
+struct Channel {
     Agent submitter;
     Agent completer;
+    size_t completer_ring_capacity;
     bool share_completer; // multiple threads on the completer handle
-};
-
-template <ChannelMode Mode>
-class Channel {
-    Submitter<Mode.submitter>& submitter;
-    Completer<Mode.completer>& completer;
 };
 
 }
