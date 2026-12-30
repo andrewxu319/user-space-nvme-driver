@@ -1,0 +1,365 @@
+#include "full_system_tests.hpp"
+
+#include "driver/NvmeDriver.h"
+#include "driver/dma/ScopedBuffer.h"
+#include "runtime/Completer.h"
+#include "runtime/Reactor.h"
+#include "runtime/Submitter.h"
+
+#include <algorithm>
+#include <chrono>
+#include <execution>
+#include <ranges>
+#include <thread>
+#include <utility>
+
+/**
+ * testing plan: write a big chunk of blocks upfront, then make repeated reads of maybe varying sizes. then check correctness of the results.
+ */
+
+using namespace nvme_driver::runtime;
+
+namespace nvme_driver::testing::runtime
+{
+
+namespace // for internal linkage
+{
+
+struct SubmitterConfig {
+    size_t unique_completer_idx{ std::numeric_limits<size_t>::max() }; // if invalid
+    uint32_t sq_depth{ };
+    bool valid; // some threads don't have submitters. std::optional can't go in a template
+};
+
+struct CompleterConfig {
+    size_t unique_completer_idx;
+};
+
+struct ThreadConfig {
+    Channel channel_config;
+    SubmitterConfig submitter_config;
+    CompleterConfig completer_config; // valid iff channel_config.completer == Agent::Client
+};
+
+template <size_t NumThreads>
+struct Topology {
+    Config config;
+    uint32_t cq_depth;
+    uint32_t shared_sq_depth;
+    std::array<ThreadConfig, NumThreads> thread_configs;
+    size_t num_threads{ NumThreads };
+
+    consteval size_t getNumCompleters() const {
+        return std::ranges::max( // clang-format off
+            thread_configs
+            | std::views::filter([](const ThreadConfig& thread_config) { return thread_config.channel_config.completer == Agent::Client; })
+            | std::views::transform([](const ThreadConfig& thread_config) { return thread_config.completer_config.unique_completer_idx; })
+        ) + 1; // clang-format on
+    };
+};
+
+struct Op {
+    size_t tid;
+    size_t size_blocks;
+};
+
+struct OpWithBlockIdx {
+    size_t tid;
+    size_t size_blocks;
+    size_t block_idx; // fill this with getBlockIdx during construction
+};
+
+template <Topology topology, auto workload>
+bool run(const std::string& bdf) {
+    // workload setup
+    static_assert(std::ranges::all_of(workload, [](size_t size_blocks) { return (size_blocks == 1) || (size_blocks == 2); }, &Op::size_blocks)); // all ops need to be 1 or 2 blocks (for now) because i don't feel like allocating more dma pages for prp lists every time
+    static constexpr auto workload_info{
+        [&] {
+        uint16_t block_idx{ };
+        std::array<OpWithBlockIdx, workload.size()> result{ };
+        for (size_t i{ }; i < workload.size(); i++) {
+            result[i] = {
+                workload[i].tid,
+                workload[i].size_blocks,
+                block_idx
+            };
+            block_idx += workload[i].size_blocks;
+        }
+        return std::pair{ result, block_idx };
+    }()
+    };
+    static constexpr auto workload_with_block_idx{ workload_info.first };
+    static constexpr uint32_t num_blocks{ workload_info.second };
+
+    NvmeDriver driver{ bdf };
+
+    // assume these at compile time... deal with other possible sizes later. maybe just template all of the tests or make the page size & lba configurable at compile time
+    static constexpr size_t lba{ 512 };
+    static constexpr uint32_t page_size{ 4096 };
+    logging::checkCondition(lba == driver.lba);
+    logging::checkCondition(page_size == driver.device_page_size);
+
+    // THIS PART IS ESSENTIALLY A COPY OF testWriteReadMultiPage
+    static constexpr uint32_t elements_per_block{ static_cast<uint32_t>(lba / sizeof(uint32_t)) };
+    static_assert(num_blocks <= 256); // smallest of common maximum transaction sizes allowed
+    // TODO: assert this is less than transaction limit read from controller's mdts
+    static constexpr uint32_t blocks_per_page{ static_cast<uint32_t>(page_size / lba) };
+    static constexpr uint32_t num_pages{ (num_blocks + blocks_per_page - 1) / blocks_per_page }; // round up
+    static constexpr uint32_t arr_size_bytes{ num_blocks * static_cast<uint32_t>(lba) };
+    static constexpr uint32_t arr_size_elements{ arr_size_bytes / static_cast<uint32_t>(sizeof(uint32_t)) };
+
+    CqHandle cq{ driver.makeCq(2) };
+    SqHandle sq{ driver.makeSq(2, cq) };
+
+    static constexpr uint32_t arr_size_class{ std::bit_ceil<uint32_t>(num_blocks * 512) }; // round size class up to nearest power of 2
+    auto dma_allocator{ [&] {
+        if constexpr (arr_size_class < page_size) {
+            return driver.makeDmaAllocator<SegregatedPool<std::array{ page_size, arr_size_class }>>(std::array{ 2uz, 2uz }); // 2 for wr/rd arrays, 2 for prp lists
+        } else if constexpr (arr_size_class == page_size) {
+            return driver.makeDmaAllocator<SegregatedPool<std::array{ page_size }>>(std::array{ 4uz });
+        } else {
+            return driver.makeDmaAllocator<SegregatedPool<std::array{ arr_size_class, page_size }>>(std::array{ 2uz, 2uz });
+        }
+    }() };
+    logging::checkCondition(arr_size_bytes <= dma_allocator.policy.largest_size_class);
+    // assume lba is 512. recompile if this is wrong i guess. or overestimate at compile time
+
+    dma::ScopedBuffer wr_buf{ arr_size_bytes, dma_allocator };
+    logging::checkCondition(wr_buf.raw.getSize() > 0);
+    dma::ScopedBuffer rd_buf{ arr_size_bytes, dma_allocator };
+    logging::checkCondition(rd_buf.raw.getSize() > 0);
+
+    uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.raw.getVaddr()) };
+    auto wr_arr_indices{ std::views::iota(uint32_t{ 0 }, arr_size_elements) };
+    static constexpr uint32_t arbitrary_offset{ 100 };
+    std::for_each(std::execution::par_unseq, wr_arr_indices.begin(), wr_arr_indices.end(), [=](uint32_t i) {
+        uint32_t block_idx{ i / elements_per_block };
+        wr_arr[i] = block_idx + arbitrary_offset; // fill whole block with block idx + offset
+    });
+
+    uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.raw.getVaddr()) };
+    std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
+
+    // create prp lists for both buffers. put them in the prp2 fields. doing it like this because why not
+    auto page_indices{ std::views::iota(uint32_t{ 1 }, num_pages) }; // clang-format off
+    auto fill_prp_list{
+        [page_indices](auto& prp_list, Iova base) {
+            std::for_each(std::execution::par_unseq, page_indices.begin(), page_indices.end(), [&prp_list, base](uint32_t page_idx) {
+                prp_list[page_idx - 1] = base + page_idx * page_size;
+            });
+        } // clang-format on
+    };
+    { //
+        dma::ScopedBuffer wr_prp_list_buf{ page_size, dma_allocator };
+        logging::checkCondition(wr_prp_list_buf.raw.getSize() > 0);
+        std::array<Iova, num_pages - 1>* wr_prp_list{ new (wr_prp_list_buf.raw.getVaddr()) std::array<Iova, num_pages - 1>{ } };
+        Iova wr_prp1{ wr_buf.raw.getIova() };
+        Iova wr_prp2{ wr_prp_list_buf.raw.getIova() };
+        fill_prp_list(*wr_prp_list, wr_prp1);
+        //
+        dma::ScopedBuffer rd_prp_list_buf{ page_size, dma_allocator };
+        logging::checkCondition(rd_prp_list_buf.raw.getSize() > 0);
+        std::array<Iova, num_pages - 1>* rd_prp_list{ new (rd_prp_list_buf.raw.getVaddr()) std::array<Iova, num_pages - 1>{ } };
+        Iova rd_prp1{ rd_buf.raw.getIova() };
+        Iova rd_prp2{ rd_prp_list_buf.raw.getIova() };
+        fill_prp_list(*rd_prp_list, rd_prp1);
+
+        // send write request
+        auto wr_cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_prp1, wr_prp2,
+                                                        1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                        0, // slba upper 32 bits
+                                                        (num_blocks - 1) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
+                                                        0, 0, 0 },
+                                                      std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+        logging::checkCondition(wr_cqe_req_expected.has_value());
+        const Cqe& wr_cqe{ *wr_cqe_req_expected };
+        logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
+        logging::printCqe(wr_cqe);
+
+        // send read request
+        auto rd_cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_prp1, rd_prp2,
+                                                        1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                        0, // slba upper 32 bits
+                                                        num_blocks - 1, // nlb = num_blocks - 1, fua = 0, lr = 0
+                                                        0, 0, 0 },
+                                                      std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
+        logging::checkCondition(rd_cqe_req_expected.has_value());
+        const Cqe& rd_cqe{ *rd_cqe_req_expected };
+        logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
+        logging::checkCondition(memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+    }
+    // // // NOW DO RUNTIME STUFF
+
+    static constexpr Config config{ topology.config };
+    Reactor<config> reactor{ driver, topology.cq_depth, topology.shared_sq_depth };
+
+    static_assert(std::ranges::none_of(topology.thread_configs, [](const ThreadConfig& thread_config) {
+        return (thread_config.channel_config.completer == Agent::Client) && (thread_config.completer_config.unique_completer_idx == std::numeric_limits<size_t>::max());
+    })); // the tuple constructor needs this last index
+
+    static constexpr auto filter_completers_lambda{ [](const ThreadConfig& thread_config) {
+        if (thread_config.channel_config.completer == Agent::Client) {
+            return thread_config.completer_config.unique_completer_idx;
+        } else {
+            return std::numeric_limits<size_t>::max();
+        }
+    } };
+    auto unique_completers{ [&]<size_t... UniqueCompleterIdx>(std::index_sequence<UniqueCompleterIdx...>) {
+        return std::tuple{
+            [&] { // clang-format off
+                auto completer_optional{ reactor.template makeCompleter<
+                    std::ranges::find(
+                        topology.thread_configs,
+                        UniqueCompleterIdx,
+                        filter_completers_lambda
+                    )->channel_config
+                >() };
+                logging::checkCondition(completer_optional.has_value());
+                return std::move(*completer_optional);
+            }()... // clang-format on
+        };
+    }(std::make_index_sequence<topology.getNumCompleters()>{ }) };
+
+    // reuse rd_arr from before & reset its values
+    std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
+
+    std::atomic<size_t> num_ops_completed{ };
+
+    // REACTOR THREAD. declare it first so it's destroyed last
+    std::jthread reactor_thread{
+        [&](std::stop_token stop_token) {
+        reactor.run(stop_token);
+    }
+    };
+
+    // CLIENT THREADS
+    // clang-format off
+    auto client_thread_lambda{
+        [&]<size_t Tid>(std::stop_token stop_token) {
+            const ThreadConfig& thread_config{ topology.thread_configs[Tid] };
+            auto&& completer{ // copy if using shared completers. reference if using private completers
+                conditionallyEval<thread_config.channel_config.completer == Agent::Client>(
+                    [&] -> decltype(auto) {
+                        if constexpr (thread_config.channel_config.share_completer) {
+                            return auto(std::get<thread_config.completer_config.unique_completer_idx>(unique_completers)); // cast away the reference
+                        } else { // only one instance of this unique completer allowed
+                            return std::get<thread_config.completer_config.unique_completer_idx>(unique_completers); // keep the reference (dont want to move because then the completer is inaccessible from unique_completers)
+                        }
+                    }
+                )
+            }; // clang-format on
+
+        static constexpr SubmitterConfig submitter_config{ thread_config.submitter_config };
+        std::optional<Submitter<thread_config.channel_config, topology.config>> submitter{ }; // keep it in scope throughout the lambda
+        if constexpr (submitter_config.valid) {
+            submitter = reactor.template makeSubmitter<thread_config.channel_config>(
+                submitter_config.sq_depth,
+                std::get<submitter_config.unique_completer_idx>(unique_completers)
+            );
+
+            auto this_threads_workload{ workload_with_block_idx | std::views::filter([](OpWithBlockIdx op) { return op.tid == Tid; }) };
+            for (OpWithBlockIdx op : this_threads_workload) {
+                IoSqe cmd{
+                    IoSqe::Opcode::Read,
+                    Sqe::Psdt::Prp,
+                    false,
+                    false,
+                    1,
+                    0,
+                    rd_buf.raw.getIova() + op.block_idx * lba,
+                    (op.size_blocks == 1) ? 0 : (rd_buf.raw.getIova() + (op.block_idx + 1) * lba), // size_blocks is either 1 or 2
+                    1000 + op.block_idx, // slba lower 32 bits: "starting lba". arbitrary block number + block offset
+                    0, // slba upper 32 bits
+                    static_cast<uint32_t>(op.size_blocks - 1), // nlb = op.size_blocks - 1, fua = 0, lr = 0
+                    0, 0, 0
+                };
+                static constexpr auto callback_lambda{
+                    [](std::atomic<size_t>* num_ops_completed, const Request&) noexcept {
+                    num_ops_completed->fetch_add(1, std::memory_order_release);
+                }
+                };
+                Callback callback{ Callback::make<callback_lambda, std::atomic<size_t>>(&num_ops_completed) };
+                submitter->submit(cmd, callback);
+            }
+        }
+
+        static constexpr bool is_completer{ !std::same_as<decltype(completer), Empty<>> };
+        while (!stop_token.stop_requested()) {
+            if constexpr (is_completer) {
+                completer.poll();
+            } else {
+                std::this_thread::yield(); // to keep the submitter in scope
+            }
+        }
+    }
+    };
+
+    // can't loop because get() needs compile-time template and different completer types are involved
+    // put the threads in a variable to keep them in scope
+    auto client_threads{ [&]<size_t... Tids>(std::index_sequence<Tids...>) {
+        return std::array<std::jthread, sizeof...(Tids)>{
+            std::jthread{ [&](std::stop_token stop_token) {
+            client_thread_lambda.template operator()<Tids>(stop_token);
+        } }...
+        };
+    }(std::make_index_sequence<topology.num_threads>{ }) };
+
+    bool status{ false };
+    auto deadline{ std::chrono::steady_clock::now() + std::chrono::seconds(2) }; // 2s timeout should be enough?
+    while (std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (num_ops_completed.load(std::memory_order_acquire) == workload_with_block_idx.size()) {
+            return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+            // jthreads auto join here. presumably finished their work already
+        }
+    }
+
+    return false;
+}
+
+} // anonymous namespace
+
+bool testBasic(const std::string& bdf) {
+    static constexpr size_t num_threads{ 1 };
+    static constexpr Topology<num_threads> topology{ // clang-format off
+        .config = {
+            .client_submitters = true,
+            .reactor_submitters = false,
+            .client_completers = true,
+            .max_num_client_submitters = 1,
+            .max_num_client_completers = 1,
+            .submission_ring_capacity = 7
+        },
+        .cq_depth = 8,
+        .shared_sq_depth = 8,
+        .thread_configs{
+            ThreadConfig{
+                .channel_config = {
+                    .submitter = Agent::Client,
+                    .completer = Agent::Client,
+                    .completer_ring_capacity = 7,
+                    .share_completer = false
+                },
+                .submitter_config = {
+                    .unique_completer_idx = 0,
+                    .sq_depth = 8,
+                    .valid = true
+                },
+                .completer_config = {
+                    .unique_completer_idx = 0
+                }
+            }
+        }
+    }; // clang_format on
+
+    static constexpr std::array workload{
+        Op{ 0, 1 },
+        Op{ 0, 2 },
+        Op{ 0, 2 },
+        Op{ 0, 1 }
+    };
+
+    return run<topology, workload>(bdf);
+}
+
+} // namespace nvme_driver::testing::full_system

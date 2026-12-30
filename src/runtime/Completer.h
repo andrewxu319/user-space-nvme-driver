@@ -9,6 +9,7 @@
 #include "data_structures/ring/Spsc.h"
 #include "runtime/Config.h"
 #include "runtime/Submitter.h"
+#include "utils/logging.h"
 
 #include <limits>
 #include <thread>
@@ -17,7 +18,10 @@ namespace nvme_driver::runtime
 {
 
 // since rings can be different types depending on capacity & consumer count, we need to store the raw bytes in Reactor & cast into the correct type in Completer
-using CompleterRingBytes = std::array<std::byte, std::max(sizeof(data_structures::ring::Spmc<Request*, 1, false>), sizeof(data_structures::ring::Spsc<Request*, 1, false>))>; // should be the same, but just in case
+// use a wrapper to force the rings to be aligned. this is because rings have member variables that are aligned => forces the class itself to be aligned to thel largest alignment size of its members
+struct alignas(line) CompleterRingBytes {
+    std::array<std::byte, std::max(sizeof(data_structures::ring::Spmc<Request*, 1, false>), sizeof(data_structures::ring::Spsc<Request*, 1, false>))> bytes; // should be the same, but just in case
+};
 
 template <Channel channel>
 class Completer {
@@ -47,7 +51,7 @@ private:
 template <Channel channel>
 Completer<channel>::Completer(RingHandle ring)
     : ring_{ std::move(ring) } {
-    logging::checkCondition(ring_);
+    logging::checkCondition(ring_ != nullptr);
 }
 
 template <Channel channel>
@@ -66,11 +70,12 @@ size_t Completer<channel>::poll(size_t limit) {
         if (!req) break;
         SubmitterCtxBase* submitter_ctx{ static_cast<SubmitterCtxBase*>(req->callback.ctx) };
         {
-            Request::Handle{ req };
+            Request::Handle req_handle{ req };
             req->client_callback(*req);
             // free req because we don't need it anymore
         }
         submitter_ctx->num_in_flight.fetch_sub(1, std::memory_order_release);
+        reaped++;
     }
 
     return reaped;

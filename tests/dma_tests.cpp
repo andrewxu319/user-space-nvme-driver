@@ -20,6 +20,9 @@ using namespace nvme_driver::dma;
 namespace nvme_driver::testing::dma
 {
 
+namespace // for internal linkage
+{
+
 struct Op {
     enum class Opcode {
         Allocate,
@@ -122,6 +125,8 @@ std::array<std::latch, N> makeLatches(size_t num_threads) {
         return std::array<std::latch, N>{ makeLatch.template operator()<idx>()... };
     }(std::make_index_sequence<N>{ });
 }
+
+} // anonymous namespace
 
 bool testCacheBasic(const std::string& bdf) {
     NvmeDriver driver{ bdf };

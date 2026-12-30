@@ -36,6 +36,8 @@ public:
     union Node {
         Index next;
         T value;
+
+        ~Node() { } // destructor is deleted by default because it doesn't know which to delete
     };
 
     template <typename... Args>
@@ -66,7 +68,7 @@ static_assert(AllocationPolicy<Pool<int, size_t, std::mutex, 100>, int, size_t>)
 template <TriviallyAllocatable T, AllocatorIndex Index, BasicLockable Lock, Index InlineCapacity>
 Pool<T, Index, Lock, InlineCapacity>::Pool()
     requires (inline_)
-    : data_{ std::make_unique<Node[]>(InlineCapacity) },
+    : data_{ },
       freelist_{ } {
     for (Index i{ }; i < InlineCapacity - 1; i++) {
         data_[i].next = i + 1;
@@ -134,6 +136,7 @@ void Pool<T, Index, Lock, InlineCapacity>::deallocate(T* node) noexcept {
 
 template <TriviallyAllocatable T, AllocatorIndex Index, BasicLockable Lock, Index InlineCapacity>
 void Pool<T, Index, Lock, InlineCapacity>::deallocate(Index node) noexcept {
+    std::destroy_at(&data_[node].value); // Node's deleter doesnt actually destroy it
     data_[node].next = freelist_;
     freelist_        = node;
 }
@@ -144,7 +147,7 @@ T& Pool<T, Index, Lock, InlineCapacity>::get(Index node) noexcept {
 }
 
 template <TriviallyAllocatable T, AllocatorIndex Index, BasicLockable Lock, Index InlineCapacity>
-const T &Pool<T, Index, Lock, InlineCapacity>::get(Index node) const noexcept {
+const T& Pool<T, Index, Lock, InlineCapacity>::get(Index node) const noexcept {
     return data_[node].value;
 }
 
@@ -169,6 +172,10 @@ bool Pool<T, Index, Lock, InlineCapacity>::isFull() const noexcept {
 template <TriviallyAllocatable T, AllocatorIndex Index, BasicLockable Lock, Index InlineCapacity>
 Index Pool<T, Index, Lock, InlineCapacity>::ptrToIdx(T* ptr) const noexcept {
     Node* node_ptr{ reinterpret_cast<Node*>(ptr) };
-    return static_cast<Index>(node_ptr - data_.get());
+    if constexpr (inline_) {
+        return static_cast<Index>(node_ptr - data_.data());
+    } else {
+        return static_cast<Index>(node_ptr - data_.get());
+    }
 }
 }

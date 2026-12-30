@@ -22,6 +22,7 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
     static_assert(std::endian::native == std::endian::little);
 
     lba = 512;
+    [[assume((lba != 0) && ((lba & (lba - 1)) == 0))]]; // lba is a power of 2. compiler thinks std::has_single_bit has potential side effects
     // // TODO: do namespace stuff, identify, get lba. see libvfn/examples/identify.c
     // nvme_cmd cmd{
     // 	.identify = {
@@ -76,8 +77,6 @@ CqHandle NvmeDriver::makeCq(uint32_t depth) {
     } };
     ctrl_.sendAdminCommand(cmd);
 
-    // can't use make_optional because constructor is private => std::optional can't call it
-    // return value is a temporary => goes in move constructor automatically
     return { cq, *this };
 }
 
@@ -108,8 +107,6 @@ SqHandle NvmeDriver::makeSq(uint32_t depth, CqHandle& cq_handle) {
         .cqid   = cq_handle->getQid() } };
     ctrl_.sendAdminCommand(cmd);
 
-    // can't do rvo because constructor is private => std::optional can't call it
-    // return value is a temporary => goes in move constructor automatically
     return { sq, *this };
 }
 

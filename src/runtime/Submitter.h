@@ -33,8 +33,8 @@ struct SubmitterCtx : public SubmitterCtxBase {
     [[no_unique_address]] ConditionalVar<SqHandle, config.client_submitters> sq;
     [[no_unique_address]] ConditionalVar<void*, config.client_completers> completer; // one of two types
 
-    SubmitterCtx(ConditionalVar<SqHandle, config.client_submitters> sq, ConditionalVar<void*, config.client_completers> completer)
-        : sq{ sq },
+    SubmitterCtx(ConditionalVar<SqHandle, config.client_submitters> sq, ConditionalVar<void*, config.client_completers> completer) noexcept
+        : sq{ std::move(sq) },
           completer{ completer } { }
 
     // need two levels of callbacks even in reactor completion, because the reactor needs to decrement in flight counter at the end
@@ -84,7 +84,9 @@ Submitter<channel, config>::Submitter(SubmitterCtx<config>& ctx, Reactor<config>
 
 template <Channel channel, Config config>
 Submitter<channel, config>::~Submitter() {
-    reactor_->deallocateSubmitterCtx(ctx_);
+    if (reactor_) { // catch empty moved-from objects
+        reactor_->deallocateSubmitterCtx(ctx_);
+    }
 }
 
 template <Channel channel, Config config>
@@ -114,7 +116,7 @@ bool Submitter<channel, config>::submit(const IoSqe& cmd, Callback client_callba
         Callback reap_callback{ Callback::make<SubmitterCtx<config>::template reap_callback_fn<channel>, SubmitterCtxBase>(ctx_) }; // pointer access optimized away
         auto req_expected{ ctx_->sq->submitIoCmdAsync(cmd, reap_callback, client_callback) };
 
-        if (!req_expected.has_value) {
+        if (!req_expected) {
             return false;
         }
         req_expected->release();

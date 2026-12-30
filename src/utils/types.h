@@ -39,6 +39,17 @@ struct Empty {
 template <typename T, bool C>
 using ConditionalVar = std::conditional_t<C, T, Empty<T>>; // template Empty so we allow multiple adjacent Empty's. otherwise multiple objects of the same type can't take the same address
 
+// if condition, return evaluated result of fn (usually a lambda). otherwise, return an Empty. used to initialize ConditionalVar types
+// fn cannot have parameters
+template <bool C, typename F>
+static constexpr decltype(auto) conditionallyEval(F&& fn) noexcept { // use decltype to allow returning a reference (prevent casting away the reference)
+    if constexpr (C) {
+        return std::forward<F>(fn)();
+    } else {
+        return Empty<std::remove_cvref_t<std::invoke_result_t<F>>>{ };
+    }
+}
+
 #define NVME_FIELD_GET(value, name) \
     (((value) >> NVME_##name##_SHIFT) & NVME_##name##_MASK)
 

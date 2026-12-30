@@ -54,8 +54,9 @@ private:
     static_assert((std::ranges::all_of(SizeClasses, [](uint32_t size) {
                       return std::has_single_bit(size) && size > 0;
                   })),
-                  "Size classes must be powers of 2 and nonzero!");
+                  "Size classes must be powers of 2 and nonzero!"); // TODO: check if power of 2 constraint is needed
     static_assert(std::ranges::is_sorted(SizeClasses, std::ranges::greater{ }), "Size classes must be in descending order!");
+    static_assert(std::ranges::adjacent_find(SizeClasses) == SizeClasses.end(), "Size classes must be unique! Merge identical size classes to fix.");
 };
 
 static_assert(RangeAllocationPolicy<SegregatedPool<std::array{ 8192u, 2048u, 512u }>>);
@@ -83,9 +84,8 @@ constexpr uint8_t SegregatedPool<SizeClasses, Lock>::getSizeClassIdx(uint32_t si
     assert(size <= largest_size_class);
     return static_cast<uint8_t>(
         std::ranges::count_if(size_classes, [size](uint32_t size_class) {
-            return size_class >= size;
-        })
-        - 1
+        return size_class >= size;
+    }) - 1
     ); // simd trick. vectorized compare, then accumulate
 }
 

@@ -54,6 +54,7 @@ private:
     void destroySq(Qid qid);
 
     NvmeCtrl ctrl_; // must be freed after cqs_ and sqs_
+    // TODO: think about making pools of cqs & sqs, instead of cqids & sqids
     std::array<std::optional<CompletionQueue>, config::max_num_queues> cqs_; // vector of queues causes move/copy on reallocation. also this makes sure we can do random deletion. indices are qid's
     std::array<std::optional<SubmissionQueue>, config::max_num_queues> sqs_; // DO NOT USE SLOT 0 (reserved for admin queue)
     Pool<std::monostate, Qid> cqids_; // std::monostate means we don't care about the "values" of the allocated objects, only indices

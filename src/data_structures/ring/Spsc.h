@@ -38,7 +38,7 @@ Spsc<T, Capacity, Inline>::Spsc()
       start_{ 0 },
       end_{ 0 } {
     if constexpr (!Inline) {
-        data_.resize(Capacity);
+        data_.resize(Capacity); // value initializes
     }
 }
 

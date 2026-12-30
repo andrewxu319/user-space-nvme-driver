@@ -24,7 +24,7 @@ concept IsValidCallbackFn = std::is_nothrow_invocable_v<FnType, T*, Request&>;
  */
 class Callback {
 public:
-    using Fn = void (*)(void* ctx, const Request& req) noexcept;
+    using Fn = void (*)(void* ctx, Request&) noexcept; // not const Request& because the callback can deallocate the request (e.g. in the runtime)
 
     constexpr Callback() noexcept = default; // uninitialized
     constexpr Callback(Fn fn, void* ctx) noexcept; // make it constexpr so we can make() at compile time e.g. put it time in a constinit variable
@@ -51,7 +51,7 @@ constexpr Callback::Callback(Fn fn, void* ctx) noexcept
 
 // constexpr fn/variable can only be used in header at compile time if they're visible to header at compile time
 // also nop must come after the constructor
-constexpr Callback Callback::nop{ [](void*, const Request&) noexcept { }, nullptr };
+constexpr Callback Callback::nop{ [](void*, Request&) noexcept { }, nullptr };
 
 inline void Callback::operator()(Request& req) const noexcept {
     assert(fn_);
@@ -63,7 +63,7 @@ template <auto F, typename T>
 requires (IsValidCallbackFn<decltype(F), T>)
 constexpr Callback Callback::make(T* ctx) noexcept {
     return {
-        [](void* ctx, const Request& req) noexcept { // type erasure!!
+        [](void* ctx, Request& req) noexcept { // type erasure!!
         // turn any callable (one of many callabla types) into a function pointer
         // cast non-const storage back to original type, whether it's const or not
         std::invoke(F, static_cast<T*>(ctx), req);

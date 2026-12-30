@@ -12,7 +12,7 @@ namespace nvme_driver
 {
 
 template <typename T>
-concept TriviallyAllocatable = std::is_object_v<T> && std::is_trivially_default_constructible_v<T> && std::is_trivially_destructible_v<T> && !std::is_array_v<T> && std::same_as<T, std::remove_cv_t<T>>;
+concept TriviallyAllocatable = std::is_object_v<T> && std::same_as<T, std::remove_cv_t<T>>; // might just remove this
 
 template <typename Handle>
 concept AllocatorHandle = std::is_trivially_copyable_v<Handle> && std::is_trivially_default_constructible_v<Handle> && std::equality_comparable<Handle> && (sizeof(Handle) <= 16);

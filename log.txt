@@ -306,3 +306,10 @@ batched popping for queues
 
 `Reactor`'s completer ring pool: crazy stuff w/ pool allocator storing raw bytes because completer rings can have differing types
 `shared_ptr` deleter can be type erased. store it on the heap instead of making it part of the type. actually it has to be type erased
+
+
+still dont quite get projections in e.g. `std::ranges::all_of` (why is it a pointer? how does it know where in the array's member structs to find the projection?)
+
+debugging crazy compilation errors
+
+types inherit the largest alignment sizes of their members
