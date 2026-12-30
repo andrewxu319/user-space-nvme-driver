@@ -57,10 +57,8 @@ private:
     // TODO: think about making pools of cqs & sqs, instead of cqids & sqids
     std::array<std::optional<CompletionQueue>, config::max_num_queues> cqs_; // vector of queues causes move/copy on reallocation. also this makes sure we can do random deletion. indices are qid's
     std::array<std::optional<SubmissionQueue>, config::max_num_queues> sqs_; // DO NOT USE SLOT 0 (reserved for admin queue)
-    Pool<std::monostate, Qid> cqids_; // std::monostate means we don't care about the "values" of the allocated objects, only indices
-    Pool<std::monostate, Qid> sqids_; // also, don't use 0. reserved for admin queues
-    std::mutex cqs_mutex_; // protects cqs during queue creation/deletion
-    std::mutex sqs_mutex_; // protects sqs during queue creation/deletion
+    Pool<std::monostate, Qid, std::mutex, config::max_num_queues> cqids_; // std::monostate means we don't care about the "values" of the allocated objects, only indices
+    Pool<std::monostate, Qid, std::mutex, config::max_num_queues> sqids_; // also, don't use 0. reserved for admin queues
     uint8_t doorbell_stride_;
 };
 

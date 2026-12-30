@@ -41,10 +41,10 @@ using ConditionalVar = std::conditional_t<C, T, Empty<T>>; // template Empty so 
 
 // if condition, return evaluated result of fn (usually a lambda). otherwise, return an Empty. used to initialize ConditionalVar types
 // fn cannot have parameters
-template <bool C, typename F>
-static constexpr decltype(auto) conditionallyEval(F&& fn) noexcept { // use decltype to allow returning a reference (prevent casting away the reference)
+template <bool C, typename F, typename... Args>
+static constexpr decltype(auto) conditionallyEval(F&& fn, Args&&... args) noexcept { // use decltype to allow returning a reference (prevent casting away the reference)
     if constexpr (C) {
-        return std::forward<F>(fn)();
+        return std::forward<F>(fn)(args...);
     } else {
         return Empty<std::remove_cvref_t<std::invoke_result_t<F>>>{ };
     }

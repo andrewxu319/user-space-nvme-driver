@@ -53,7 +53,7 @@ public:
     std::optional<Submitter<channel, config>> makeSubmitter(uint32_t sq_depth, Completer<channel>& completer); // convenient version that works for all channel configurations
     template <Channel channel>
     std::optional<Submitter<channel, config>> makeSubmitter(uint32_t sq_depth)
-        requires (channel.submitter == Agent::Client && channel.completer == Agent::Reactor);
+        requires (channel.completer == Agent::Reactor); // convenient version that works for either submitter agent
     template <Channel channel>
     std::optional<Submitter<channel, config>> makeSubmitter(Completer<channel>& completer)
         requires (channel.submitter == Agent::Reactor && channel.completer == Agent::Client);
@@ -69,7 +69,7 @@ public:
     void deallocateCompleterCtx(CompleterRingBytes* ring); // take the bytes to avoid unnecessary template bloat
 
     // CALLED BY SUBMITTER THREAD
-    bool pushSubmissionRing(IoSqe cmd, Callback client_callback, SubmitterCtx<config>* ctx) noexcept; // pass pointer instead of index to save some arithmetic
+    bool pushSubmissionRing(IoSqe cmd, Callback reap_callback, Callback client_callback) noexcept; // pass pointer instead of index to save some arithmetic
 
     void run(std::stop_token stop_token); // continuously poll
 
@@ -78,13 +78,13 @@ private:
 
     // used to create / destroy submitters/completers. alloc/dealloc are not hot path, but access is, so we put it on the stack
     Pool<SubmitterCtx<config>, size_t, std::mutex, config.max_num_client_submitters> submitter_ctx_pool_;
-    Pool<CompleterRingBytes, size_t, std::mutex, config.max_num_client_completers> completer_ctx_pool_; // store raw bytes because completer rings have differing types (but same size)
+    [[no_unique_address]] Pool<CompleterRingBytes, size_t, std::mutex, config.max_num_client_completers> completer_ctx_pool_; // store raw bytes because completer rings have differing types (but same size). add [[no_unique_address]] in case the pool is empty
 
     // shared cq channel
     struct SubmissionRingEntry {
         IoSqe cmd;
+        Callback reap_callback;
         Callback client_callback;
-        SubmitterCtx<config>* ctx;
     };
     using SubmissionRing = data_structures::ring::Mpsc<SubmissionRingEntry, config.submission_ring_capacity>;
     [[no_unique_address]] ConditionalVar<SubmissionRing, config.reactor_submitters> submission_ring_; // assume at least 2 producers bc otherwise no point using a shared sq
@@ -131,8 +131,13 @@ std::optional<Submitter<channel, config>> Reactor<config>::makeSubmitter(uint32_
 template <Config config>
 template <Channel channel>
 std::optional<Submitter<channel, config>> Reactor<config>::makeSubmitter(uint32_t sq_depth)
-    requires (channel.submitter == Agent::Client && channel.completer == Agent::Reactor)
-{ // clang-format off
+    requires (channel.completer == Agent::Reactor)
+{
+    if constexpr (channel.submitter == Agent::Reactor) {
+        return makeSubmitter<channel>();
+    }
+
+    // clang-format off
     SubmitterCtx<config>* ctx{
         submitter_ctx_pool_.allocate(
             conditionallyEval<config.client_submitters>([&]{
@@ -153,9 +158,9 @@ std::optional<Submitter<channel, config>> Reactor<config>::makeSubmitter(Complet
 { // clang-format off
     SubmitterCtx<config>* ctx{
         submitter_ctx_pool_.allocate(
-        decltype(SubmitterCtx<config>::sq){}, // do this just to avoid implicit conversion. recall that this field is a ConditionalVar
-        &completer,
-        0).first
+            decltype(SubmitterCtx<config>::sq){}, // do this just to avoid implicit conversion. recall that this field is a ConditionalVar
+            &completer
+        ).first
     }; // clang-format on
     if (!ctx) [[unlikely]] {
         return std::nullopt;
@@ -170,9 +175,9 @@ std::optional<Submitter<channel, config>> Reactor<config>::makeSubmitter()
 { // clang-format off
     SubmitterCtx<config>* ctx{
         submitter_ctx_pool_.allocate(
-        decltype(SubmitterCtx<config>::sq){}, // do this just to avoid implicit conversion. recall that this field is a ConditionalVar
-        nullptr,
-        0).first
+            decltype(SubmitterCtx<config>::sq){}, // do this just to avoid implicit conversion. recall that this field is a ConditionalVar
+            nullptr
+        ).first
     }; // clang-format on
     if (!ctx) [[unlikely]] {
         return std::nullopt;
@@ -210,8 +215,8 @@ void Reactor<config>::deallocateCompleterCtx(CompleterRingBytes* ring) {
 }
 
 template <Config config>
-bool Reactor<config>::pushSubmissionRing(IoSqe cmd, Callback client_callback, SubmitterCtx<config>* ctx) noexcept {
-    return submission_ring_.push({ cmd, client_callback, ctx });
+bool Reactor<config>::pushSubmissionRing(IoSqe cmd, Callback reap_callback, Callback client_callback) noexcept {
+    return submission_ring_.push({ cmd, reap_callback, client_callback });
 }
 
 template <Config config>
@@ -222,13 +227,13 @@ void Reactor<config>::run(std::stop_token stop_token) {
             // alternate posting to sq & reaping from cq
             if (entry_optional || (entry_optional = submission_ring_.pop())) { // if there's a previous rejected entry, retry. otherwise, get a new entry
                 const SubmissionRingEntry& entry{ *entry_optional };
-                Callback reap_callback{ Callback::make<SubmitterCtx<config>::reap_callback_fn, SubmitterCtx<config>>(entry.ctx) }; // pointer access optimized away
 
                 // submit to shared sq
                 // do this for both reactor & client completors, bc the callback determines how that part gets handled
-                auto req_expected{ shared_sq_->submitIoCmdAsync(entry.cmd, reap_callback, entry.client_callback) };
+                auto req_expected{ shared_sq_->submitIoCmdAsync(entry.cmd, entry.reap_callback, entry.client_callback) };
                 if (req_expected) {
                     req_expected->release();
+                    entry_optional.reset();
                 }
                 // else, sq full. we need to reap & retry with the same entry
             }

@@ -313,3 +313,5 @@ still dont quite get projections in e.g. `std::ranges::all_of` (why is it a poin
 debugging crazy compilation errors
 
 types inherit the largest alignment sizes of their members
+
+write readable `static_assert`s

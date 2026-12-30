@@ -32,13 +32,14 @@ struct SubmitterConfig {
 };
 
 struct CompleterConfig {
-    size_t unique_completer_idx;
+    size_t unique_completer_idx{ std::numeric_limits<size_t>::max() }; // if valid
+    bool valid; // whether this thread is a completer. channel_config.completer == Agent::Client must also be true
 };
 
 struct ThreadConfig {
     Channel channel_config;
     SubmitterConfig submitter_config;
-    CompleterConfig completer_config; // valid iff channel_config.completer == Agent::Client
+    CompleterConfig completer_config;
 };
 
 template <size_t NumThreads>
@@ -50,12 +51,16 @@ struct Topology {
     size_t num_threads{ NumThreads };
 
     consteval size_t getNumCompleters() const {
-        return std::ranges::max( // clang-format off
+        auto completer_idxs{
             thread_configs
-            | std::views::filter([](const ThreadConfig& thread_config) { return thread_config.channel_config.completer == Agent::Client; })
+            | std::views::filter([](const ThreadConfig& thread_config) { return thread_config.completer_config.valid; })
             | std::views::transform([](const ThreadConfig& thread_config) { return thread_config.completer_config.unique_completer_idx; })
-        ) + 1; // clang-format on
-    };
+        };
+        if (std::ranges::empty(completer_idxs)) {
+            return 0;
+        }
+        return std::ranges::max(completer_idxs) + 1;
+    }
 };
 
 struct Op {
@@ -75,18 +80,18 @@ bool run(const std::string& bdf) {
     static_assert(std::ranges::all_of(workload, [](size_t size_blocks) { return (size_blocks == 1) || (size_blocks == 2); }, &Op::size_blocks)); // all ops need to be 1 or 2 blocks (for now) because i don't feel like allocating more dma pages for prp lists every time
     static constexpr auto workload_info{
         [&] {
-        uint16_t block_idx{ };
-        std::array<OpWithBlockIdx, workload.size()> result{ };
-        for (size_t i{ }; i < workload.size(); i++) {
-            result[i] = {
-                workload[i].tid,
-                workload[i].size_blocks,
-                block_idx
-            };
-            block_idx += workload[i].size_blocks;
-        }
-        return std::pair{ result, block_idx };
-    }()
+            uint16_t block_idx{ };
+            std::array<OpWithBlockIdx, workload.size()> result{ };
+            for (size_t i{ }; i < workload.size(); i++) {
+                result[i] = {
+                    workload[i].tid,
+                    workload[i].size_blocks,
+                    block_idx
+                };
+                block_idx += workload[i].size_blocks;
+            }
+            return std::pair{ result, block_idx };
+        }()
     };
     static constexpr auto workload_with_block_idx{ workload_info.first };
     static constexpr uint32_t num_blocks{ workload_info.second };
@@ -174,7 +179,6 @@ bool run(const std::string& bdf) {
         logging::checkCondition(wr_cqe_req_expected.has_value());
         const Cqe& wr_cqe{ *wr_cqe_req_expected };
         logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
-        logging::printCqe(wr_cqe);
 
         // send read request
         auto rd_cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_prp1, rd_prp2,
@@ -194,11 +198,11 @@ bool run(const std::string& bdf) {
     Reactor<config> reactor{ driver, topology.cq_depth, topology.shared_sq_depth };
 
     static_assert(std::ranges::none_of(topology.thread_configs, [](const ThreadConfig& thread_config) {
-        return (thread_config.channel_config.completer == Agent::Client) && (thread_config.completer_config.unique_completer_idx == std::numeric_limits<size_t>::max());
-    })); // the tuple constructor needs this last index
+        return (thread_config.completer_config.valid) && (thread_config.channel_config.completer == Agent::Reactor || thread_config.completer_config.unique_completer_idx == std::numeric_limits<size_t>::max());
+    })); // condition 1: completer valid must imply having a client completer. condition 2: the tuple constructor needs this last index, so the index must be free
 
     static constexpr auto filter_completers_lambda{ [](const ThreadConfig& thread_config) {
-        if (thread_config.channel_config.completer == Agent::Client) {
+        if (thread_config.completer_config.valid) {
             return thread_config.completer_config.unique_completer_idx;
         } else {
             return std::numeric_limits<size_t>::max();
@@ -207,13 +211,13 @@ bool run(const std::string& bdf) {
     auto unique_completers{ [&]<size_t... UniqueCompleterIdx>(std::index_sequence<UniqueCompleterIdx...>) {
         return std::tuple{
             [&] { // clang-format off
-                auto completer_optional{ reactor.template makeCompleter<
-                    std::ranges::find(
-                        topology.thread_configs,
-                        UniqueCompleterIdx,
-                        filter_completers_lambda
-                    )->channel_config
-                >() };
+                constexpr auto it{ std::ranges::find(
+                    topology.thread_configs,
+                    UniqueCompleterIdx,
+                    filter_completers_lambda
+                ) };
+                static_assert(it != topology.thread_configs.end(), "No valid completer with this index!");
+                auto completer_optional{ reactor.template makeCompleter<it->channel_config>() };
                 logging::checkCondition(completer_optional.has_value());
                 return std::move(*completer_optional);
             }()... // clang-format on
@@ -228,70 +232,77 @@ bool run(const std::string& bdf) {
     // REACTOR THREAD. declare it first so it's destroyed last
     std::jthread reactor_thread{
         [&](std::stop_token stop_token) {
-        reactor.run(stop_token);
-    }
+            reactor.run(stop_token);
+        }
     };
 
     // CLIENT THREADS
-    // clang-format off
     auto client_thread_lambda{
         [&]<size_t Tid>(std::stop_token stop_token) {
             const ThreadConfig& thread_config{ topology.thread_configs[Tid] };
-            auto&& completer{ // copy if using shared completers. reference if using private completers
-                conditionallyEval<thread_config.channel_config.completer == Agent::Client>(
-                    [&] -> decltype(auto) {
-                        if constexpr (thread_config.channel_config.share_completer) {
-                            return auto(std::get<thread_config.completer_config.unique_completer_idx>(unique_completers)); // cast away the reference
-                        } else { // only one instance of this unique completer allowed
-                            return std::get<thread_config.completer_config.unique_completer_idx>(unique_completers); // keep the reference (dont want to move because then the completer is inaccessible from unique_completers)
-                        }
-                    }
-                )
-            }; // clang-format on
-
-        static constexpr SubmitterConfig submitter_config{ thread_config.submitter_config };
-        std::optional<Submitter<thread_config.channel_config, topology.config>> submitter{ }; // keep it in scope throughout the lambda
-        if constexpr (submitter_config.valid) {
-            submitter = reactor.template makeSubmitter<thread_config.channel_config>(
-                submitter_config.sq_depth,
-                std::get<submitter_config.unique_completer_idx>(unique_completers)
-            );
-
-            auto this_threads_workload{ workload_with_block_idx | std::views::filter([](OpWithBlockIdx op) { return op.tid == Tid; }) };
-            for (OpWithBlockIdx op : this_threads_workload) {
-                IoSqe cmd{
-                    IoSqe::Opcode::Read,
-                    Sqe::Psdt::Prp,
-                    false,
-                    false,
-                    1,
-                    0,
-                    rd_buf.raw.getIova() + op.block_idx * lba,
-                    (op.size_blocks == 1) ? 0 : (rd_buf.raw.getIova() + (op.block_idx + 1) * lba), // size_blocks is either 1 or 2
-                    1000 + op.block_idx, // slba lower 32 bits: "starting lba". arbitrary block number + block offset
-                    0, // slba upper 32 bits
-                    static_cast<uint32_t>(op.size_blocks - 1), // nlb = op.size_blocks - 1, fua = 0, lr = 0
-                    0, 0, 0
-                };
-                static constexpr auto callback_lambda{
-                    [](std::atomic<size_t>* num_ops_completed, const Request&) noexcept {
-                    num_ops_completed->fetch_add(1, std::memory_order_release);
+            auto&& completer{ [&] -> decltype(auto) { // copy if using shared completers. reference if using private completers
+                // can't use conditionallyEval here because it doesn't conditionally compile => tuple get throws error
+                if constexpr (!thread_config.completer_config.valid) {
+                    return Empty<>{ };
+                } else if constexpr (thread_config.channel_config.share_completer) {
+                    return auto(std::get<thread_config.completer_config.unique_completer_idx>(unique_completers)); // cast away the reference
+                } else { // only one instance of this unique completer allowed
+                    return std::get<thread_config.completer_config.unique_completer_idx>(unique_completers); // keep the reference (dont want to move because then the completer is inaccessible from unique_completers)
                 }
-                };
-                Callback callback{ Callback::make<callback_lambda, std::atomic<size_t>>(&num_ops_completed) };
-                submitter->submit(cmd, callback);
-            }
-        }
+            }() };
 
-        static constexpr bool is_completer{ !std::same_as<decltype(completer), Empty<>> };
-        while (!stop_token.stop_requested()) {
-            if constexpr (is_completer) {
-                completer.poll();
-            } else {
-                std::this_thread::yield(); // to keep the submitter in scope
+            static constexpr SubmitterConfig submitter_config{ thread_config.submitter_config };
+            std::optional<Submitter<thread_config.channel_config, topology.config>> submitter{ }; // keep it in scope throughout the lambda
+            if constexpr (submitter_config.valid) {
+                // only need to condition on the completer because makeSubmitter's overloads handle the submitter side automatically
+                if constexpr (thread_config.channel_config.completer == Agent::Client) {
+                    submitter = reactor.template makeSubmitter<thread_config.channel_config>(
+                        submitter_config.sq_depth,
+                        std::get<submitter_config.unique_completer_idx>(unique_completers)
+                    );
+                } else {
+                    submitter = reactor.template makeSubmitter<thread_config.channel_config>(
+                        submitter_config.sq_depth
+                    );
+                }
+
+                auto this_threads_workload{ workload_with_block_idx | std::views::filter([](OpWithBlockIdx op) { return op.tid == Tid; }) };
+                for (OpWithBlockIdx op : this_threads_workload) {
+                    IoSqe cmd{
+                        IoSqe::Opcode::Read,
+                        Sqe::Psdt::Prp,
+                        false,
+                        false,
+                        1,
+                        0,
+                        rd_buf.raw.getIova() + op.block_idx * lba,
+                        (op.size_blocks == 1) ? 0 : (rd_buf.raw.getIova() + (op.block_idx + 1) * lba), // size_blocks is either 1 or 2
+                        1000 + op.block_idx, // slba lower 32 bits: "starting lba". arbitrary block number + block offset
+                        0, // slba upper 32 bits
+                        static_cast<uint32_t>(op.size_blocks - 1), // nlb = op.size_blocks - 1, fua = 0, lr = 0
+                        0, 0, 0
+                    };
+                    static constexpr auto callback_lambda{
+                        [](std::atomic<size_t>* num_ops_completed, const Request&) noexcept {
+                            num_ops_completed->fetch_add(1, std::memory_order_release);
+                        }
+                    };
+                    Callback callback{ Callback::make<callback_lambda, std::atomic<size_t>>(&num_ops_completed) };
+                    while (!submitter->submit(cmd, callback)) {
+                        std::this_thread::yield();
+                    } // retry until successful
+                }
+            }
+
+            static constexpr bool is_completer{ !std::is_empty_v<std::remove_cvref_t<decltype(completer)>> };
+            while (!stop_token.stop_requested()) {
+                if constexpr (is_completer) {
+                    completer.poll();
+                } else {
+                    std::this_thread::yield(); // to keep the submitter in scope
+                }
             }
         }
-    }
     };
 
     // can't loop because get() needs compile-time template and different completer types are involved
@@ -299,8 +310,8 @@ bool run(const std::string& bdf) {
     auto client_threads{ [&]<size_t... Tids>(std::index_sequence<Tids...>) {
         return std::array<std::jthread, sizeof...(Tids)>{
             std::jthread{ [&](std::stop_token stop_token) {
-            client_thread_lambda.template operator()<Tids>(stop_token);
-        } }...
+                client_thread_lambda.template operator()<Tids>(stop_token);
+            } }...
         };
     }(std::make_index_sequence<topology.num_threads>{ }) };
 
@@ -319,6 +330,7 @@ bool run(const std::string& bdf) {
 
 } // anonymous namespace
 
+// btw, this tests the scenario where the same thread is the submitter and completer
 bool testBasic(const std::string& bdf) {
     static constexpr size_t num_threads{ 1 };
     static constexpr Topology<num_threads> topology{ // clang-format off
@@ -346,7 +358,8 @@ bool testBasic(const std::string& bdf) {
                     .valid = true
                 },
                 .completer_config = {
-                    .unique_completer_idx = 0
+                    .unique_completer_idx = 0,
+                    .valid = true
                 }
             }
         }
@@ -360,6 +373,316 @@ bool testBasic(const std::string& bdf) {
     };
 
     return run<topology, workload>(bdf);
+}
+
+bool testClientClient(const std::string& bdf) {
+    static constexpr size_t num_threads{ 8 };
+    static constexpr Topology<num_threads> topology{ // clang-format off
+        .config = {
+            .client_submitters = true,
+            .reactor_submitters = false,
+            .client_completers = true,
+            .max_num_client_submitters = 4,
+            .max_num_client_completers = 4,
+            .submission_ring_capacity = 15 // slightly too small. test retrying
+        },
+        .cq_depth = 16,
+        .shared_sq_depth = 16,
+        .thread_configs = []<size_t... Idx>(std::index_sequence<Idx...>) {
+            return std::array{
+                ThreadConfig{
+                    .channel_config = {
+                        .submitter = Agent::Client,
+                        .completer = Agent::Client,
+                        .completer_ring_capacity = 7,
+                        .share_completer = false
+                    },
+                    .submitter_config = {
+                        .unique_completer_idx = Idx % 4,
+                        .sq_depth = 8,
+                        .valid = (Idx < 4)
+                    },
+                    .completer_config = {
+                        .unique_completer_idx = Idx % 4,
+                        .valid = (Idx >= 4)
+                    }
+                }...
+            };
+        }(std::make_index_sequence<8>{})
+    }; // clang_format on
+
+    static constexpr std::array workload{
+        Op{ 0, 1 },
+        Op{ 1, 2 },
+        Op{ 2, 2 },
+        Op{ 3, 1 },
+        Op{ 0, 2 },
+        Op{ 1, 1 },
+        Op{ 2, 1 },
+        Op{ 3, 2 },
+        Op{ 3, 2 },
+        Op{ 2, 1 },
+        Op{ 1, 1 },
+        Op{ 0, 2 },
+        Op{ 3, 1 },
+        Op{ 2, 2 },
+        Op{ 1, 2 },
+        Op{ 0, 1 }
+    };
+
+    return run<topology, workload>(bdf);
+}
+
+bool testClientReactor(const std::string& bdf) {
+    static constexpr size_t num_threads{ 8 };
+    static constexpr Topology<num_threads> topology{ // clang-format off
+        .config = {
+            .client_submitters = true,
+            .reactor_submitters = false,
+            .client_completers = false,
+            .max_num_client_submitters = 8,
+            .max_num_client_completers = 0,
+            .submission_ring_capacity = 15 // slightly too small. test retrying
+        },
+        .cq_depth = 8,
+        .shared_sq_depth = 8,
+        .thread_configs = [] {
+            std::array<ThreadConfig, num_threads> result{};
+            result.fill(
+                ThreadConfig{
+                    .channel_config = {
+                        .submitter = Agent::Client,
+                        .completer = Agent::Reactor,
+                        .completer_ring_capacity = 7,
+                        .share_completer = false
+                    },
+                    .submitter_config = {
+                        .sq_depth = 8,
+                        .valid = true
+                    },
+                    .completer_config = {
+                        .valid = false
+                    }
+                }
+            );
+            return result;
+        }()
+    }; // clang_format on
+
+    static constexpr std::array workload{
+        Op{ 0, 1 },
+        Op{ 1, 2 },
+        Op{ 2, 2 },
+        Op{ 3, 1 },
+        Op{ 4, 2 },
+        Op{ 5, 1 },
+        Op{ 6, 1 },
+        Op{ 7, 2 },
+        Op{ 7, 2 },
+        Op{ 6, 1 },
+        Op{ 5, 1 },
+        Op{ 4, 2 },
+        Op{ 3, 1 },
+        Op{ 2, 2 },
+        Op{ 1, 2 },
+        Op{ 0, 1 }
+    };
+
+    return run<topology, workload>(bdf);
+}
+
+// try sharing the completer
+bool testReactorClient(const std::string& bdf) {
+    static constexpr size_t num_threads{ 8 };
+    static constexpr Topology<num_threads> topology{ // clang-format off
+        .config = {
+            .client_submitters = false,
+            .reactor_submitters = true,
+            .client_completers = true,
+            .max_num_client_submitters = 7,
+            .max_num_client_completers = 1,
+            .submission_ring_capacity = 3 // very small. test retrying
+        },
+        .cq_depth = 16,
+        .shared_sq_depth = 3, // very small. test retrying
+        .thread_configs = []<size_t... Idx>(std::index_sequence<Idx...>) {
+            return std::array{
+                ThreadConfig{
+                    .channel_config = {
+                        .submitter = Agent::Reactor,
+                        .completer = Agent::Client,
+                        .completer_ring_capacity = 31,
+                        .share_completer = true
+                    },
+                    .submitter_config = {
+                        .unique_completer_idx = 0,
+                        .sq_depth = 8,
+                        .valid = (Idx < 7)
+                    },
+                    .completer_config = {
+                        .unique_completer_idx = 0,
+                        .valid = (Idx == 7)
+                    }
+                }...
+            };
+        }(std::make_index_sequence<8>{})
+    }; // clang_format on
+
+    static constexpr std::array workload{
+        Op{ 0, 1 },
+        Op{ 1, 2 },
+        Op{ 2, 2 },
+        Op{ 3, 1 },
+        Op{ 4, 2 },
+        Op{ 5, 1 },
+        Op{ 6, 1 },
+        Op{ 6, 2 },
+        Op{ 5, 2 },
+        Op{ 4, 1 },
+        Op{ 3, 1 },
+        Op{ 2, 2 },
+        Op{ 1, 1 },
+        Op{ 0, 2 },
+        Op{ 0, 2 },
+        Op{ 1, 1 },
+        Op{ 2, 2 },
+        Op{ 3, 1 },
+        Op{ 4, 1 },
+        Op{ 5, 2 }
+    };
+
+    return run<topology, workload>(bdf);
+}
+
+// try sharing the completer
+bool testReactorReactor(const std::string& bdf) {
+    static constexpr size_t num_threads{ 8 };
+    static constexpr Topology<num_threads> topology{ // clang-format off
+        .config = {
+            .client_submitters = false,
+            .reactor_submitters = true,
+            .client_completers = false,
+            .max_num_client_submitters = 8,
+            .max_num_client_completers = 0,
+            .submission_ring_capacity = 3 // very small. test retrying
+        },
+        .cq_depth = 3, // very small. test retrying
+        .shared_sq_depth = 3, // very small. test retrying
+        .thread_configs = [] {
+            std::array<ThreadConfig, num_threads> result{};
+            result.fill(
+                ThreadConfig{
+                    .channel_config = {
+                        .submitter = Agent::Reactor,
+                        .completer = Agent::Reactor,
+                    },
+                    .submitter_config = {
+                        .valid = true
+                    },
+                    .completer_config = {
+                        .valid = false
+                    }
+                }
+            );
+            return result;
+        }()
+    }; // clang_format on
+
+    static constexpr std::array workload{
+        Op{ 0, 1 },
+        Op{ 1, 2 },
+        Op{ 2, 2 },
+        Op{ 3, 1 },
+        Op{ 4, 2 },
+        Op{ 5, 1 },
+        Op{ 6, 1 },
+        Op{ 6, 2 },
+        Op{ 5, 2 },
+        Op{ 4, 1 },
+        Op{ 3, 1 },
+        Op{ 2, 2 },
+        Op{ 1, 1 },
+        Op{ 0, 2 },
+        Op{ 0, 2 },
+        Op{ 7, 1 },
+        Op{ 7, 2 },
+        Op{ 7, 1 },
+        Op{ 7, 1 },
+        Op{ 7, 2 }
+    };
+
+    return run<topology, workload>(bdf);
+}
+
+// this should fail because completer queue is full
+bool testCompleterQueueFull(const std::string& bdf) {
+    static constexpr size_t num_threads{ 2 };
+    static constexpr Topology<num_threads> topology{ // clang-format off
+        .config = {
+            .client_submitters = true,
+            .reactor_submitters = false,
+            .client_completers = true,
+            .max_num_client_submitters = 1,
+            .max_num_client_completers = 1,
+            .submission_ring_capacity = 7
+        },
+        .cq_depth = 8,
+        .shared_sq_depth = 8,
+        .thread_configs{
+            ThreadConfig{
+                .channel_config = {
+                    .submitter = Agent::Client,
+                    .completer = Agent::Client,
+                    .completer_ring_capacity = 3,
+                    .share_completer = false
+                },
+                .submitter_config = {
+                    .unique_completer_idx = 0,
+                    .sq_depth = 8,
+                    .valid = true
+                },
+                .completer_config = {
+                    .unique_completer_idx = 0,
+                    .valid = false
+                }
+            },
+            ThreadConfig{
+                .channel_config = {
+                    .submitter = Agent::Client,
+                    .completer = Agent::Client,
+                    .completer_ring_capacity = 3,
+                    .share_completer = false
+                },
+                .submitter_config = {
+                    .unique_completer_idx = 0,
+                    .sq_depth = 8,
+                    .valid = false
+                },
+                .completer_config = {
+                    .unique_completer_idx = 0,
+                    .valid = true
+                }
+            }
+        }
+    }; // clang_format on
+
+    static constexpr std::array workload{
+        Op{ 0, 1 },
+        Op{ 0, 2 },
+        Op{ 0, 2 },
+        Op{ 0, 1 },
+        Op{ 0, 2 },
+        Op{ 0, 1 },
+        Op{ 0, 1 },
+        Op{ 0, 2 }
+    };
+
+    try {
+        bool _{ run<topology, workload>(bdf) }; // suppress return value discard warning
+        return false; // shouldnt make it here
+    } catch (...) {
+        return true;
+    }
 }
 
 } // namespace nvme_driver::testing::full_system

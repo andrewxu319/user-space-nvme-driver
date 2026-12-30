@@ -22,5 +22,4 @@ AlwaysBreakTemplateDeclarations: Yes
 AlignConsecutiveAssignments: Consecutive
 SpaceInEmptyParentheses: false
 AlignOperands: DontAlign
-LambdaBodyIndentation: OuterScope
 ContinuationIndentWidth: 4

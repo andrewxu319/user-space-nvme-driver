@@ -15,10 +15,8 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
     : ctrl_{ bdf },
       cqs_{ },
       sqs_{ },
-      cqids_{ config::max_num_queues },
-      sqids_{ config::max_num_queues },
-      cqs_mutex_{ },
-      sqs_mutex_{ } {
+      cqids_{ },
+      sqids_{ } {
     static_assert(std::endian::native == std::endian::little);
 
     lba = 512;
@@ -54,13 +52,10 @@ NvmeDriver::NvmeDriver(const std::string& bdf)
 
 CqHandle NvmeDriver::makeCq(uint32_t depth) {
     Qid cqid;
-    {
-        std::scoped_lock l{ cqs_mutex_ };
-        cqid = cqids_.allocate().second;
-    }
+    cqid = cqids_.allocate().second;
     assert(cqid > 0);
     if (cqid == cqids_.full_marker) {
-        return CqHandle{};
+        return CqHandle{ };
     }
 
     static constexpr std::optional<uint16_t> interrupt_vector{ std::nullopt }; // maybe implement later
@@ -83,17 +78,14 @@ CqHandle NvmeDriver::makeCq(uint32_t depth) {
 SqHandle NvmeDriver::makeSq(uint32_t depth, CqHandle& cq_handle) {
     assert(cq_handle && "Invalid CQ handle!");
     if (!cq_handle) {
-        return SqHandle{};
+        return SqHandle{ };
     }
 
     Qid sqid;
-    {
-        std::scoped_lock l{ sqs_mutex_ };
-        sqid = sqids_.allocate().second;
-    }
+    sqid = sqids_.allocate().second;
     assert(sqid > 0);
     if (sqid == sqids_.full_marker) {
-        return SqHandle{};
+        return SqHandle{ };
     }
 
     sqs_[sqid].emplace(ctrl_, sqid, depth, doorbell_stride_, *cq_handle);
@@ -121,7 +113,6 @@ void NvmeDriver::destroyCq(Qid qid) {
 
     cqs_[qid] = std::nullopt;
 
-    std::scoped_lock l{ cqs_mutex_ };
     cqids_.deallocate(qid);
 }
 
@@ -136,7 +127,6 @@ void NvmeDriver::destroySq(Qid qid) {
 
     sqs_[qid] = std::nullopt;
 
-    std::scoped_lock l{ sqs_mutex_ };
     sqids_.deallocate(qid);
 }
 

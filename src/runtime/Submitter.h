@@ -111,9 +111,11 @@ template <Channel channel, Config config>
 bool Submitter<channel, config>::submit(const IoSqe& cmd, Callback client_callback) {
     // construct reap_callback in the reactor to make the pool smaller
 
+    // even for shared sq, we need to construct reap_callback here because the reactor doesn't have access to the channel parameter
+    Callback reap_callback{ Callback::make<SubmitterCtx<config>::template reap_callback_fn<channel>, SubmitterCtxBase>(ctx_) }; // pointer access optimized away
+
     if constexpr (channel.submitter == Agent::Client) {
         // thread-safe because this sq is private to us
-        Callback reap_callback{ Callback::make<SubmitterCtx<config>::template reap_callback_fn<channel>, SubmitterCtxBase>(ctx_) }; // pointer access optimized away
         auto req_expected{ ctx_->sq->submitIoCmdAsync(cmd, reap_callback, client_callback) };
 
         if (!req_expected) {
@@ -122,7 +124,7 @@ bool Submitter<channel, config>::submit(const IoSqe& cmd, Callback client_callba
         req_expected->release();
 
     } else {
-        if (!reactor_->pushSubmissionRing(cmd, client_callback, ctx_)) {
+        if (!reactor_->pushSubmissionRing(cmd, reap_callback, client_callback)) {
             return false;
         }
     }

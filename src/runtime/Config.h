@@ -34,7 +34,7 @@ enum class Agent {
 struct Channel {
     Agent submitter;
     Agent completer;
-    size_t completer_ring_capacity;
+    size_t completer_ring_capacity; // MAKE SURE THIS IS BIG ENOUGH. OTHERWISE IT THROWS. maybe find a way to fix later. retry?
     bool share_completer; // multiple threads on the completer handle
 };
 
