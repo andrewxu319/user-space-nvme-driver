@@ -15,6 +15,8 @@
 
 /**
  * testing plan: write a big chunk of blocks upfront, then make repeated reads of maybe varying sizes. then check correctness of the results.
+
+ TODO: test drain
  */
 
 using namespace nvme_driver::runtime;
@@ -65,7 +67,7 @@ struct Topology {
 
 struct Op {
     size_t tid;
-    size_t size_blocks;
+    size_t size_blocks; // <= 9 on my qemu
 };
 
 struct OpWithBlockIdx {
@@ -77,21 +79,20 @@ struct OpWithBlockIdx {
 template <Topology topology, auto workload>
 bool run(const std::string& bdf) {
     // workload setup
-    static_assert(std::ranges::all_of(workload, [](size_t size_blocks) { return (size_blocks == 1) || (size_blocks == 2); }, &Op::size_blocks)); // all ops need to be 1 or 2 blocks (for now) because i don't feel like allocating more dma pages for prp lists every time
-    static constexpr auto workload_info{
-        [&] {
-            uint16_t block_idx{ };
-            std::array<OpWithBlockIdx, workload.size()> result{ };
-            for (size_t i{ }; i < workload.size(); i++) {
-                result[i] = {
-                    workload[i].tid,
-                    workload[i].size_blocks,
-                    block_idx
-                };
-                block_idx += workload[i].size_blocks;
-            }
-            return std::pair{ result, block_idx };
-        }()
+    static constexpr auto workload_info{ // can't unpack here. something to do with constexpr i forgot
+                                         [&] {
+                                             uint16_t block_idx{ };
+                                             std::array<OpWithBlockIdx, workload.size()> result{ };
+                                             for (size_t i{ }; i < workload.size(); i++) {
+                                                 result[i] = {
+                                                     workload[i].tid,
+                                                     workload[i].size_blocks,
+                                                     block_idx
+                                                 };
+                                                 block_idx += workload[i].size_blocks;
+                                             }
+                                             return std::pair{ result, block_idx };
+                                         }()
     };
     static constexpr auto workload_with_block_idx{ workload_info.first };
     static constexpr uint32_t num_blocks{ workload_info.second };
@@ -108,13 +109,15 @@ bool run(const std::string& bdf) {
     static constexpr uint32_t elements_per_block{ static_cast<uint32_t>(lba / sizeof(uint32_t)) };
     static_assert(num_blocks <= 256); // smallest of common maximum transaction sizes allowed
     // TODO: assert this is less than transaction limit read from controller's mdts
-    static constexpr uint32_t blocks_per_device_page{ static_cast<uint32_t>(device_page_size / lba) };
-    static constexpr uint32_t num_device_pages{ (num_blocks + blocks_per_device_page - 1) / blocks_per_device_page }; // round up
+    static constexpr uint32_t num_blocks_per_device_page{ static_cast<uint32_t>(device_page_size / lba) };
+    static constexpr uint32_t num_device_pages{ (num_blocks + num_blocks_per_device_page - 1) / num_blocks_per_device_page }; // round up
     static constexpr uint32_t arr_size_bytes{ num_blocks * static_cast<uint32_t>(lba) };
     static constexpr uint32_t arr_size_elements{ arr_size_bytes / static_cast<uint32_t>(sizeof(uint32_t)) };
-
     size_t host_page_size{ sys::getHostPageSize() };
+    [[assume((host_page_size != 0) && ((host_page_size & (host_page_size - 1)) == 0))]]; // host_page_size is a power of 2. compiler thinks std::has_single_bit has potential side effects
     size_t num_host_pages{ (arr_size_bytes + host_page_size - 1) / host_page_size };
+
+    logging::checkCondition(std::ranges::all_of(workload, [=](size_t size_blocks) { return size_blocks <= (num_blocks_per_device_page + 1); }, &Op::size_blocks)); // all ops need to fit in 2 device pages (for now) because i don't feel like allocating more dma pages for prp lists every time. to fit in 2 pages the size must be at most this much (bc sub-buffers for each op might not be page aligned). on my qemu this is 9 blocks max
 
     CqHandle cq{ driver.makeCq(2) };
     SqHandle sq{ driver.makeSq(2, cq) };
@@ -162,16 +165,16 @@ bool run(const std::string& bdf) {
         logging::checkCondition(wr_prp_list_buf.raw.getSize() > 0);
         std::array<Iova, num_device_pages - 1>* wr_prp_list{ new (wr_prp_list_buf.raw.getVaddr()) std::array<Iova, num_device_pages - 1>{ } };
         Iova wr_prp1{ wr_buf.raw.getIova() };
-        Iova wr_prp2{ (num_host_pages == 2) ? (wr_buf.raw.getIova() + host_page_size) : wr_prp_list_buf.raw.getIova() };
+        Iova wr_prp2{ (num_device_pages == 2) ? (wr_buf.raw.getIova() + device_page_size) : wr_prp_list_buf.raw.getIova() };
         fill_prp_list(*wr_prp_list, wr_prp1);
         //
         dma::ScopedBuffer rd_prp_list_buf{ device_page_size, dma_allocator };
         logging::checkCondition(rd_prp_list_buf.raw.getSize() > 0);
         std::array<Iova, num_device_pages - 1>* rd_prp_list{ new (rd_prp_list_buf.raw.getVaddr()) std::array<Iova, num_device_pages - 1>{ } };
         Iova rd_prp1{ rd_buf.raw.getIova() };
-        Iova rd_prp2{ (num_host_pages == 2) ? (rd_buf.raw.getIova() + host_page_size) : rd_prp_list_buf.raw.getIova() };
+        Iova rd_prp2{ (num_device_pages == 2) ? (rd_buf.raw.getIova() + device_page_size) : rd_prp_list_buf.raw.getIova() };
         fill_prp_list(*rd_prp_list, rd_prp1);
-        // if 2 blocks, use prp2 for the address of block 2. prp list dma buffers are wasted
+        // if 2 blocks, use prp2 for the address of block 2. these buffers are always page-aligned. prp list dma buffers are wasted
 
         // send write request
         auto wr_cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_prp1, wr_prp2,
@@ -273,6 +276,8 @@ bool run(const std::string& bdf) {
 
                 auto this_threads_workload{ workload_with_block_idx | std::views::filter([](OpWithBlockIdx op) { return op.tid == Tid; }) };
                 for (OpWithBlockIdx op : this_threads_workload) {
+                    Iova prp1{ rd_buf.raw.getIova() + op.block_idx * lba };
+                    Iova prp2{ (prp1 / device_page_size + 1) * device_page_size }; // start of next page. if the buffer doesn't cross page boundaries, prp2 is ignored, so value doesnt matter
                     IoSqe cmd{
                         IoSqe::Opcode::Read,
                         Sqe::Psdt::Prp,
@@ -280,8 +285,8 @@ bool run(const std::string& bdf) {
                         false,
                         1,
                         0,
-                        rd_buf.raw.getIova() + op.block_idx * lba,
-                        (op.size_blocks == 1) ? 0 : (rd_buf.raw.getIova() + (op.block_idx + 1) * lba), // size_blocks is either 1 or 2
+                        prp1,
+                        prp2, // size_blocks always fits in 2 pages. asserted earlier. if payload is only 1 page, this field is ignored
                         1000 + op.block_idx, // slba lower 32 bits: "starting lba". arbitrary block number + block offset
                         0, // slba upper 32 bits
                         static_cast<uint32_t>(op.size_blocks - 1), // nlb = op.size_blocks - 1, fua = 0, lr = 0
@@ -419,20 +424,20 @@ bool testClientClient(const std::string& bdf) {
     static constexpr std::array workload{
         Op{ 0, 1 },
         Op{ 1, 2 },
-        Op{ 2, 2 },
-        Op{ 3, 1 },
-        Op{ 0, 2 },
-        Op{ 1, 1 },
-        Op{ 2, 1 },
-        Op{ 3, 2 },
-        Op{ 3, 2 },
-        Op{ 2, 1 },
-        Op{ 1, 1 },
-        Op{ 0, 2 },
-        Op{ 3, 1 },
-        Op{ 2, 2 },
-        Op{ 1, 2 },
-        Op{ 0, 1 }
+        Op{ 2, 3 },
+        Op{ 3, 4 },
+        Op{ 0, 5 },
+        Op{ 1, 6 },
+        Op{ 2, 7 },
+        Op{ 3, 8 },
+        Op{ 3, 9 },
+        Op{ 2, 9 },
+        Op{ 1, 8 },
+        Op{ 0, 7 },
+        Op{ 3, 6 },
+        Op{ 2, 5 },
+        Op{ 1, 4 },
+        Op{ 0, 3 }
     };
 
     return run<topology, workload>(bdf);
@@ -475,20 +480,20 @@ bool testClientReactor(const std::string& bdf) {
     }; // clang_format on
 
     static constexpr std::array workload{
-        Op{ 0, 1 },
-        Op{ 1, 2 },
-        Op{ 2, 2 },
-        Op{ 3, 1 },
+        Op{ 0, 6 },
+        Op{ 1, 5 },
+        Op{ 2, 4 },
+        Op{ 3, 3 },
         Op{ 4, 2 },
         Op{ 5, 1 },
-        Op{ 6, 1 },
-        Op{ 7, 2 },
-        Op{ 7, 2 },
-        Op{ 6, 1 },
-        Op{ 5, 1 },
-        Op{ 4, 2 },
-        Op{ 3, 1 },
-        Op{ 2, 2 },
+        Op{ 6, 5 },
+        Op{ 7, 9 },
+        Op{ 7, 8 },
+        Op{ 6, 7 },
+        Op{ 5, 6 },
+        Op{ 4, 5 },
+        Op{ 3, 4 },
+        Op{ 2, 3 },
         Op{ 1, 2 },
         Op{ 0, 1 }
     };
@@ -534,26 +539,26 @@ bool testReactorClient(const std::string& bdf) {
     }; // clang_format on
 
     static constexpr std::array workload{
-        Op{ 0, 1 },
-        Op{ 1, 2 },
+        Op{ 0, 2 },
+        Op{ 1, 6 },
         Op{ 2, 2 },
-        Op{ 3, 1 },
+        Op{ 3, 6 },
         Op{ 4, 2 },
-        Op{ 5, 1 },
-        Op{ 6, 1 },
+        Op{ 5, 6 },
         Op{ 6, 2 },
+        Op{ 6, 6 },
         Op{ 5, 2 },
-        Op{ 4, 1 },
-        Op{ 3, 1 },
-        Op{ 2, 2 },
-        Op{ 1, 1 },
+        Op{ 4, 6 },
+        Op{ 3, 2 },
+        Op{ 2, 6 },
+        Op{ 1, 2 },
+        Op{ 0, 6 },
         Op{ 0, 2 },
-        Op{ 0, 2 },
-        Op{ 1, 1 },
+        Op{ 1, 6 },
         Op{ 2, 2 },
-        Op{ 3, 1 },
-        Op{ 4, 1 },
-        Op{ 5, 2 }
+        Op{ 3, 6 },
+        Op{ 4, 2 },
+        Op{ 5, 6 }
     };
 
     return run<topology, workload>(bdf);
@@ -594,26 +599,26 @@ bool testReactorReactor(const std::string& bdf) {
     }; // clang_format on
 
     static constexpr std::array workload{
-        Op{ 0, 1 },
-        Op{ 1, 2 },
-        Op{ 2, 2 },
-        Op{ 3, 1 },
-        Op{ 4, 2 },
-        Op{ 5, 1 },
-        Op{ 6, 1 },
-        Op{ 6, 2 },
-        Op{ 5, 2 },
-        Op{ 4, 1 },
-        Op{ 3, 1 },
-        Op{ 2, 2 },
-        Op{ 1, 1 },
-        Op{ 0, 2 },
-        Op{ 0, 2 },
-        Op{ 7, 1 },
-        Op{ 7, 2 },
-        Op{ 7, 1 },
-        Op{ 7, 1 },
-        Op{ 7, 2 }
+        Op{ 0, 5 },
+        Op{ 1, 3 },
+        Op{ 2, 9 },
+        Op{ 3, 5 },
+        Op{ 4, 3 },
+        Op{ 5, 9 },
+        Op{ 6, 5 },
+        Op{ 6, 3 },
+        Op{ 5, 9 },
+        Op{ 4, 5 },
+        Op{ 3, 3 },
+        Op{ 2, 9 },
+        Op{ 1, 5 },
+        Op{ 0, 3 },
+        Op{ 0, 9 },
+        Op{ 7, 5 },
+        Op{ 7, 3 },
+        Op{ 7, 9 },
+        Op{ 7, 5 },
+        Op{ 7, 3 }
     };
 
     return run<topology, workload>(bdf);
@@ -675,14 +680,14 @@ bool testCompleterQueueFull(const std::string& bdf) {
     }; // clang_format on
 
     static constexpr std::array workload{
-        Op{ 0, 1 },
+        Op{ 0, 6 },
+        Op{ 0, 5 },
+        Op{ 0, 4 },
+        Op{ 0, 3 },
         Op{ 0, 2 },
-        Op{ 0, 2 },
         Op{ 0, 1 },
-        Op{ 0, 2 },
-        Op{ 0, 1 },
-        Op{ 0, 1 },
-        Op{ 0, 2 }
+        Op{ 0, 8 },
+        Op{ 0, 9 }
     };
 
     std::unreachable();

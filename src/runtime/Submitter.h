@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <optional>
+#include <thread>
 
 namespace nvme_driver::runtime
 {
@@ -69,7 +70,10 @@ public:
     Submitter& operator=(Submitter&& other) noexcept;
 
     bool submit(const IoSqe& cmd, Callback client_callback);
-    void drain(); // waits for all of its in flight requests to complete. call this in the destructor
+    bool isDrained() const noexcept;
+    
+    template <typename F = void(*)()> // default to type of yield(). can't deduce this, so must provide explicitly
+    void drain(F&& idle = std::this_thread::yield) const noexcept (std::is_nothrow_invocable_v<F&>); // waits for all of its in flight requests to complete. call this in the destructor
 
 private:
     Reactor<config>* reactor_;
@@ -84,6 +88,7 @@ Submitter<channel, config>::Submitter(SubmitterCtx<config>& ctx, Reactor<config>
 
 template <Channel channel, Config config>
 Submitter<channel, config>::~Submitter() {
+    drain();
     if (reactor_) { // catch empty moved-from objects
         reactor_->deallocateSubmitterCtx(ctx_);
     }
@@ -133,4 +138,18 @@ bool Submitter<channel, config>::submit(const IoSqe& cmd, Callback client_callba
 
     return true;
 }
+
+template <Channel channel, Config config>
+bool Submitter<channel, config>::isDrained() const noexcept {
+    return (ctx_->num_in_flight.load(std::memory_order_acquire) == 0);
+}
+
+template <Channel channel, Config config>
+template <typename F>
+void Submitter<channel, config>::drain(F&& idle) const noexcept (std::is_nothrow_invocable_v<F&>) {
+    while (!isDrained()) {
+        idle();
+    }
+}
+
 }
