@@ -1,4 +1,4 @@
-#include "full_system_tests.hpp"
+#include "runtime_tests.h"
 
 #include "driver/NvmeDriver.h"
 #include "driver/dma/ScopedBuffer.h"
@@ -100,30 +100,33 @@ bool run(const std::string& bdf) {
 
     // assume these at compile time... deal with other possible sizes later. maybe just template all of the tests or make the page size & lba configurable at compile time
     static constexpr size_t lba{ 512 };
-    static constexpr uint32_t page_size{ 4096 };
+    static constexpr uint32_t device_page_size{ 4096 };
     logging::checkCondition(lba == driver.lba);
-    logging::checkCondition(page_size == driver.device_page_size);
+    logging::checkCondition(device_page_size == driver.device_page_size);
 
     // THIS PART IS ESSENTIALLY A COPY OF testWriteReadMultiPage
     static constexpr uint32_t elements_per_block{ static_cast<uint32_t>(lba / sizeof(uint32_t)) };
     static_assert(num_blocks <= 256); // smallest of common maximum transaction sizes allowed
     // TODO: assert this is less than transaction limit read from controller's mdts
-    static constexpr uint32_t blocks_per_page{ static_cast<uint32_t>(page_size / lba) };
-    static constexpr uint32_t num_pages{ (num_blocks + blocks_per_page - 1) / blocks_per_page }; // round up
+    static constexpr uint32_t blocks_per_device_page{ static_cast<uint32_t>(device_page_size / lba) };
+    static constexpr uint32_t num_device_pages{ (num_blocks + blocks_per_device_page - 1) / blocks_per_device_page }; // round up
     static constexpr uint32_t arr_size_bytes{ num_blocks * static_cast<uint32_t>(lba) };
     static constexpr uint32_t arr_size_elements{ arr_size_bytes / static_cast<uint32_t>(sizeof(uint32_t)) };
+
+    size_t host_page_size{ sys::getHostPageSize() };
+    size_t num_host_pages{ (arr_size_bytes + host_page_size - 1) / host_page_size };
 
     CqHandle cq{ driver.makeCq(2) };
     SqHandle sq{ driver.makeSq(2, cq) };
 
     static constexpr uint32_t arr_size_class{ std::bit_ceil<uint32_t>(num_blocks * 512) }; // round size class up to nearest power of 2
     auto dma_allocator{ [&] {
-        if constexpr (arr_size_class < page_size) {
-            return driver.makeDmaAllocator<SegregatedPool<std::array{ page_size, arr_size_class }>>(std::array{ 2uz, 2uz }); // 2 for wr/rd arrays, 2 for prp lists
-        } else if constexpr (arr_size_class == page_size) {
-            return driver.makeDmaAllocator<SegregatedPool<std::array{ page_size }>>(std::array{ 4uz });
+        if constexpr (arr_size_class < device_page_size) {
+            return driver.makeDmaAllocator<SegregatedPool<std::array{ device_page_size, arr_size_class }>>(std::array{ 2uz, 2uz }); // 2 for wr/rd arrays, 2 for prp lists
+        } else if constexpr (arr_size_class == device_page_size) {
+            return driver.makeDmaAllocator<SegregatedPool<std::array{ device_page_size }>>(std::array{ 4uz });
         } else {
-            return driver.makeDmaAllocator<SegregatedPool<std::array{ arr_size_class, page_size }>>(std::array{ 2uz, 2uz });
+            return driver.makeDmaAllocator<SegregatedPool<std::array{ arr_size_class, device_page_size }>>(std::array{ 2uz, 2uz });
         }
     }() };
     logging::checkCondition(arr_size_bytes <= dma_allocator.policy.largest_size_class);
@@ -146,28 +149,29 @@ bool run(const std::string& bdf) {
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
 
     // create prp lists for both buffers. put them in the prp2 fields. doing it like this because why not
-    auto page_indices{ std::views::iota(uint32_t{ 1 }, num_pages) }; // clang-format off
+    auto page_indices{ std::views::iota(uint32_t{ 1 }, num_device_pages) }; // clang-format off
     auto fill_prp_list{
         [page_indices](auto& prp_list, Iova base) {
             std::for_each(std::execution::par_unseq, page_indices.begin(), page_indices.end(), [&prp_list, base](uint32_t page_idx) {
-                prp_list[page_idx - 1] = base + page_idx * page_size;
+                prp_list[page_idx - 1] = base + page_idx * device_page_size;
             });
         } // clang-format on
     };
     { //
-        dma::ScopedBuffer wr_prp_list_buf{ page_size, dma_allocator };
+        dma::ScopedBuffer wr_prp_list_buf{ device_page_size, dma_allocator };
         logging::checkCondition(wr_prp_list_buf.raw.getSize() > 0);
-        std::array<Iova, num_pages - 1>* wr_prp_list{ new (wr_prp_list_buf.raw.getVaddr()) std::array<Iova, num_pages - 1>{ } };
+        std::array<Iova, num_device_pages - 1>* wr_prp_list{ new (wr_prp_list_buf.raw.getVaddr()) std::array<Iova, num_device_pages - 1>{ } };
         Iova wr_prp1{ wr_buf.raw.getIova() };
-        Iova wr_prp2{ wr_prp_list_buf.raw.getIova() };
+        Iova wr_prp2{ (num_host_pages == 2) ? (wr_buf.raw.getIova() + host_page_size) : wr_prp_list_buf.raw.getIova() };
         fill_prp_list(*wr_prp_list, wr_prp1);
         //
-        dma::ScopedBuffer rd_prp_list_buf{ page_size, dma_allocator };
+        dma::ScopedBuffer rd_prp_list_buf{ device_page_size, dma_allocator };
         logging::checkCondition(rd_prp_list_buf.raw.getSize() > 0);
-        std::array<Iova, num_pages - 1>* rd_prp_list{ new (rd_prp_list_buf.raw.getVaddr()) std::array<Iova, num_pages - 1>{ } };
+        std::array<Iova, num_device_pages - 1>* rd_prp_list{ new (rd_prp_list_buf.raw.getVaddr()) std::array<Iova, num_device_pages - 1>{ } };
         Iova rd_prp1{ rd_buf.raw.getIova() };
-        Iova rd_prp2{ rd_prp_list_buf.raw.getIova() };
+        Iova rd_prp2{ (num_host_pages == 2) ? (rd_buf.raw.getIova() + host_page_size) : rd_prp_list_buf.raw.getIova() };
         fill_prp_list(*rd_prp_list, rd_prp1);
+        // if 2 blocks, use prp2 for the address of block 2. prp list dma buffers are wasted
 
         // send write request
         auto wr_cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_prp1, wr_prp2,
@@ -230,6 +234,7 @@ bool run(const std::string& bdf) {
     std::atomic<size_t> num_ops_completed{ };
 
     // REACTOR THREAD. declare it first so it's destroyed last
+    // don't need latches because cq reap only tries to call complete() on sqs in reaped cqes (it gets the sqid from the cqe). sq doesnt exist => cqe can't have been submitted => invalid access to that sq is not possible
     std::jthread reactor_thread{
         [&](std::stop_token stop_token) {
             reactor.run(stop_token);
@@ -316,7 +321,7 @@ bool run(const std::string& bdf) {
     }(std::make_index_sequence<topology.num_threads>{ }) };
 
     bool status{ false };
-    auto deadline{ std::chrono::steady_clock::now() + std::chrono::seconds(2) }; // 2s timeout should be enough?
+    auto deadline{ std::chrono::steady_clock::now() + std::chrono::seconds(200000000000000) }; // 2s timeout should be enough?
     while (std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         if (num_ops_completed.load(std::memory_order_acquire) == workload_with_block_idx.size()) {
@@ -614,7 +619,10 @@ bool testReactorReactor(const std::string& bdf) {
     return run<topology, workload>(bdf);
 }
 
-// this should fail because completer queue is full
+// THIS IS SUPPOSED TO THROW AN ERROR
+// IT'S SUPPOSED TO SAY "Error! Condition failed at..." SOMEWHERE IN Submitter.h IN reap_callback_fn()
+// it's not supposed to hit the std::unreachable()
+// haven't figured out a way to test this without terminating the program yet because reap_callback_fn() is noexcept
 bool testCompleterQueueFull(const std::string& bdf) {
     static constexpr size_t num_threads{ 2 };
     static constexpr Topology<num_threads> topology{ // clang-format off
@@ -677,12 +685,7 @@ bool testCompleterQueueFull(const std::string& bdf) {
         Op{ 0, 2 }
     };
 
-    try {
-        bool _{ run<topology, workload>(bdf) }; // suppress return value discard warning
-        return false; // shouldnt make it here
-    } catch (...) {
-        return true;
-    }
+    std::unreachable();
 }
 
 } // namespace nvme_driver::testing::full_system

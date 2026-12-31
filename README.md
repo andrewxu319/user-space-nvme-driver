@@ -20,6 +20,14 @@ Using [libvfn](https://github.com/SamsungDS/libvfn/) for the protocol-level and 
 - (Planned) multiple compile-time options for DMA allocator
 - (Planned) coroutine interface
 
+## Compilation
+```
+mkdir Debug
+cd Debug
+cmake -G Ninja .. # or `cmake ..`, but Ninja is much faster
+cmake --build .
+```
+
 ## Usage
 Queue groups (CQ + its SQs) are not thread-safe. Queue groups, as well as anything sending requests into these SQs, must all be in the same thread. This ensures, for example, that a request doesn't get deallocated during its callback function.
 

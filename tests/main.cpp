@@ -53,20 +53,20 @@ int main(int argc, char* argv[]) {
     int passed{ };
     int failed{ };
 
-    // RUN_TEST(driver::testFlush);
-    // RUN_TEST(driver::testWriteReadOneBlock);
-    // RUN_TEST(driver::testWriteReadMultiPage);
-    // RUN_TEST(driver::testAsync);
-    // RUN_TEST(driver::testSqFull);
-    // RUN_TEST(driver::testOrphan);
-    // RUN_TEST(dma::testCacheBasic);
-    // RUN_TEST(dma::testCacheEmptyFull);
+    RUN_TEST(driver::testFlush);
+    RUN_TEST(driver::testWriteReadOneBlock);
+    RUN_TEST(driver::testWriteReadMultiPage);
+    RUN_TEST(driver::testAsync);
+    RUN_TEST(driver::testSqFull);
+    RUN_TEST(driver::testOrphan);
+    RUN_TEST(dma::testCacheBasic);
+    RUN_TEST(dma::testCacheEmptyFull);
     RUN_TEST(runtime::testBasic);
     RUN_TEST(runtime::testClientClient);
     RUN_TEST(runtime::testClientReactor);
     RUN_TEST(runtime::testReactorClient);
     RUN_TEST(runtime::testReactorReactor);
-    RUN_TEST(runtime::testCompleterQueueFull);
+    // RUN_TEST(runtime::testCompleterQueueFull); // THIS IS SUPPOSED TO THROW AND TERMINATE THE PROGRAM
 
     std::println("Passed: {}", passed);
     std::println("Failed: {}", failed);
