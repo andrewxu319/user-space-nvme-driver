@@ -6,12 +6,10 @@
 #include <optional>
 #include <type_traits>
 
+#include "utils/types.h"
+
 namespace nvme_driver::data_structures::ring
 {
-
-template <typename T>
-concept Ring = true;
-
 // if ring holds a Nullable, pop() returns T instead of std::optional<T>. i don't think anyone will pass an optional to a ring though
 template <typename T>
 concept NullablePtr = std::constructible_from<T, std::nullptr_t> && std::equality_comparable_with<T, std::nullptr_t>;
@@ -21,5 +19,14 @@ concept NullableOptional = std::constructible_from<T, std::nullopt_t> && std::eq
 
 template <typename T>
 concept Nullable = (NullablePtr<T> || NullableOptional<T>);
+
+template <typename T>
+concept SpeculativelyCopyable = (std::is_trivially_copyable_v<T> && sizeof(T) <= line); // the cache line threshold is a bit arbitrary. can tweak
+
+template <typename R>
+concept Ring = requires(R& ring, R::ValueT item) {
+    { ring.push(item) } noexcept -> std::same_as<bool>;
+    { ring.pop() } noexcept -> std::same_as<std::conditional_t<Nullable<typename R::ValueT>, typename R::ValueT, std::optional<typename R::ValueT>>>;
+};
 
 }

@@ -294,6 +294,7 @@ bool run(const std::string& bdf) {
                     };
                     static constexpr auto callback_lambda{
                         [](std::atomic<size_t>* num_ops_completed, const Request&) noexcept {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(5)); // wait a bit just to help the rings fill up
                             num_ops_completed->fetch_add(1, std::memory_order_release);
                         }
                     };
@@ -350,7 +351,7 @@ bool testBasic(const std::string& bdf) {
             .client_completers = true,
             .max_num_client_submitters = 1,
             .max_num_client_completers = 1,
-            .submission_ring_capacity = 7
+            .submission_ring_capacity = 8
         },
         .cq_depth = 8,
         .shared_sq_depth = 8,
@@ -359,7 +360,7 @@ bool testBasic(const std::string& bdf) {
                 .channel_config = {
                     .submitter = Agent::Client,
                     .completer = Agent::Client,
-                    .completer_ring_capacity = 7,
+                    .completer_ring_capacity = 8,
                     .share_completer = false
                 },
                 .submitter_config = {
@@ -394,7 +395,7 @@ bool testClientClient(const std::string& bdf) {
             .client_completers = true,
             .max_num_client_submitters = 4,
             .max_num_client_completers = 4,
-            .submission_ring_capacity = 15 // slightly too small. test retrying
+            .submission_ring_capacity = 16 // slightly too small. test retrying
         },
         .cq_depth = 16,
         .shared_sq_depth = 16,
@@ -404,7 +405,7 @@ bool testClientClient(const std::string& bdf) {
                     .channel_config = {
                         .submitter = Agent::Client,
                         .completer = Agent::Client,
-                        .completer_ring_capacity = 7,
+                        .completer_ring_capacity = 8,
                         .share_completer = false
                     },
                     .submitter_config = {
@@ -452,7 +453,7 @@ bool testClientReactor(const std::string& bdf) {
             .client_completers = false,
             .max_num_client_submitters = 8,
             .max_num_client_completers = 0,
-            .submission_ring_capacity = 15 // slightly too small. test retrying
+            .submission_ring_capacity = 16 // slightly too small. test retrying
         },
         .cq_depth = 8,
         .shared_sq_depth = 8,
@@ -511,17 +512,17 @@ bool testReactorClient(const std::string& bdf) {
             .client_completers = true,
             .max_num_client_submitters = 7,
             .max_num_client_completers = 1,
-            .submission_ring_capacity = 3 // very small. test retrying
+            .submission_ring_capacity = 4 // very small. test retrying
         },
         .cq_depth = 16,
-        .shared_sq_depth = 3, // very small. test retrying
+        .shared_sq_depth = 4, // very small. test retrying
         .thread_configs = []<size_t... Idx>(std::index_sequence<Idx...>) {
             return std::array{
                 ThreadConfig{
                     .channel_config = {
                         .submitter = Agent::Reactor,
                         .completer = Agent::Client,
-                        .completer_ring_capacity = 31,
+                        .completer_ring_capacity = 32,
                         .share_completer = true
                     },
                     .submitter_config = {
@@ -574,10 +575,10 @@ bool testReactorReactor(const std::string& bdf) {
             .client_completers = false,
             .max_num_client_submitters = 8,
             .max_num_client_completers = 0,
-            .submission_ring_capacity = 3 // very small. test retrying
+            .submission_ring_capacity = 4 // very small. test retrying
         },
-        .cq_depth = 3, // very small. test retrying
-        .shared_sq_depth = 3, // very small. test retrying
+        .cq_depth = 4, // very small. test retrying
+        .shared_sq_depth = 4, // very small. test retrying
         .thread_configs = [] {
             std::array<ThreadConfig, num_threads> result{};
             result.fill(
@@ -628,7 +629,7 @@ bool testReactorReactor(const std::string& bdf) {
 // IT'S SUPPOSED TO SAY "Error! Condition failed at..." SOMEWHERE IN Submitter.h IN reap_callback_fn()
 // it's not supposed to hit the std::unreachable()
 // haven't figured out a way to test this without terminating the program yet because reap_callback_fn() is noexcept
-bool testCompleterQueueFull(const std::string& bdf) {
+bool testCompleterQueueFull(const std::string&) {
     static constexpr size_t num_threads{ 2 };
     static constexpr Topology<num_threads> topology{ // clang-format off
         .config = {
@@ -637,7 +638,7 @@ bool testCompleterQueueFull(const std::string& bdf) {
             .client_completers = true,
             .max_num_client_submitters = 1,
             .max_num_client_completers = 1,
-            .submission_ring_capacity = 7
+            .submission_ring_capacity = 8
         },
         .cq_depth = 8,
         .shared_sq_depth = 8,
@@ -646,7 +647,7 @@ bool testCompleterQueueFull(const std::string& bdf) {
                 .channel_config = {
                     .submitter = Agent::Client,
                     .completer = Agent::Client,
-                    .completer_ring_capacity = 3,
+                    .completer_ring_capacity = 4,
                     .share_completer = false
                 },
                 .submitter_config = {
@@ -663,7 +664,7 @@ bool testCompleterQueueFull(const std::string& bdf) {
                 .channel_config = {
                     .submitter = Agent::Client,
                     .completer = Agent::Client,
-                    .completer_ring_capacity = 3,
+                    .completer_ring_capacity = 4,
                     .share_completer = false
                 },
                 .submitter_config = {

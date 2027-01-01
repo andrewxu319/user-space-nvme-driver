@@ -315,3 +315,23 @@ debugging crazy compilation errors
 types inherit the largest alignment sizes of their members
 
 write readable `static_assert`s
+
+
+
+
+============================================================
+
+NOTES ON LOCK FREE RINGS
+
+https://moodycamel.com/blog/2014/detailed-design-of-a-lock-free-queue
+
+spmc
+- can either keep sequence numbers or not
+- no sequence numbers: many consumers try to pop the same item. only one succeeds
+    - doesn't work for non-trivially-copyable objects e.g. move-only (can't speculatively copy), or too big (my threshold here is one cache line, but this may be tweaked)
+- with sequence numbers: consumers claim an item
+    - more atomic work
+- `compare_exchange_strong` is same as `compare_exchange_weak` on x86, but has a retry loop on arm, riscv, etc
+
+mpsc
+- or round robin over multiple spsc's? maybe make it another queue class with the same interface? this is better at high contention
