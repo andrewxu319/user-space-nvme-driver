@@ -41,12 +41,12 @@ std::expected<Cqe, SubmissionQueue::Status> SubmissionQueue::submitIoCmdSync(con
     }
 
     return req.cqe;
-}
+} 
 
-std::expected<Request::Handle, SubmissionQueue::Status> SubmissionQueue::submitIoCmdAsync(const IoSqe& cmd, Callback callback, Callback client_callback) {
+Request::Handle SubmissionQueue::submitIoCmdAsync(const IoSqe& cmd, Callback callback, Callback client_callback) {
     Request::Handle req_handle{ post(cmd, callback, client_callback) };
     if (!req_handle) {
-        return std::unexpected(Status::Full);
+        return nullptr;
     }
     ringDoorbell();
 

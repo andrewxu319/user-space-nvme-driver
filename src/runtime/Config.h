@@ -20,8 +20,9 @@ struct Config {
 
     size_t max_num_client_submitters;
     size_t max_num_client_completers;
-    
+
     size_t submission_ring_capacity;
+    bool submission_ring_mpsc; // as opposed to array of spsc
 };
 
 // one for the channel & one for the inbox

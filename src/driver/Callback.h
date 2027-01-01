@@ -18,8 +18,8 @@ concept IsValidCallbackFn = std::is_nothrow_invocable_v<FnType, T*, Request&>;
 /**
  * why make everything noexcept: want to make cq reap() atomic, otherwise there can be garbage cq behavior if the callback throws & modifies state
  * other rules:
- * * do not let fn_ call reap()
- * * do not let fn_ free the Request / Request::Handle
+ * * do not let fn call reap()
+ * * do not let fn free the Request / Request::Handle
  * might decide one day to assert these with cmbc or something
  */
 class Callback {
@@ -38,14 +38,12 @@ public:
 
     static const Callback nop; // constexpr
 
+    Fn fn;
     void* ctx;
-
-private:
-    Fn fn_;
 };
 
 constexpr Callback::Callback(Fn fn, void* ctx) noexcept
-    : fn_{ fn },
+    : fn{ fn },
       ctx{ ctx } {
 }
 
@@ -54,8 +52,8 @@ constexpr Callback::Callback(Fn fn, void* ctx) noexcept
 constexpr Callback Callback::nop{ [](void*, Request&) noexcept { }, nullptr };
 
 inline void Callback::operator()(Request& req) const noexcept {
-    assert(fn_);
-    fn_(ctx, req);
+    assert(fn);
+    fn(ctx, req);
 }
 
 // to pass a const pointer (let's say const std::string*), do: make<..., const std::string>(...). T can also be automatically deduced & match ctx's constness
@@ -64,10 +62,10 @@ requires (IsValidCallbackFn<decltype(F), T>)
 constexpr Callback Callback::make(T* ctx) noexcept {
     return {
         [](void* ctx, Request& req) noexcept { // type erasure!!
-        // turn any callable (one of many callabla types) into a function pointer
-        // cast non-const storage back to original type, whether it's const or not
-        std::invoke(F, static_cast<T*>(ctx), req);
-    },
+            // turn any callable (one of many callabla types) into a function pointer
+            // cast non-const storage back to original type, whether it's const or not
+            std::invoke(F, static_cast<T*>(ctx), req);
+        },
         const_cast<void*>(static_cast<const void*>(ctx)) // unconditionally remove const for storage. otherwise compilation error if you pass a const pointer
     };
 }

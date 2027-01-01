@@ -27,6 +27,7 @@
 #include "utils/types.h"
 
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace nvme_driver::runtime
@@ -69,7 +70,8 @@ public:
     void deallocateCompleterCtx(CompleterRingBytes* ring); // take the bytes to avoid unnecessary template bloat
 
     // CALLED BY SUBMITTER THREAD
-    bool pushSubmissionRing(IoSqe cmd, Callback reap_callback, Callback client_callback) noexcept; // pass pointer instead of index to save some arithmetic
+    bool pushSubmissionRing(const IoSqe& cmd, Callback client_callback, SubmitterCtxBase* ctx) noexcept; // pass pointer instead of index to save some arithmetic
+    size_t pushSubmissionRing(std::span<const Submission> submissions, SubmitterCtxBase* ctx) noexcept;
 
     void run(std::stop_token stop_token); // continuously poll
 
@@ -83,8 +85,8 @@ private:
     // shared cq channel
     struct SubmissionRingEntry {
         IoSqe cmd;
-        Callback reap_callback;
         Callback client_callback;
+        [[no_unique_address]] ConditionalVar<SubmitterCtxBase*, config.submission_ring_mpsc> ctx;
     };
     using SubmissionRing = data_structures::ring::Mpsc<SubmissionRingEntry, config.submission_ring_capacity>;
     [[no_unique_address]] ConditionalVar<SubmissionRing, config.reactor_submitters> submission_ring_; // assume at least 2 producers bc otherwise no point using a shared sq
@@ -215,8 +217,30 @@ void Reactor<config>::deallocateCompleterCtx(CompleterRingBytes* ring) {
 }
 
 template <Config config>
-bool Reactor<config>::pushSubmissionRing(IoSqe cmd, Callback reap_callback, Callback client_callback) noexcept {
-    return submission_ring_.push({ cmd, reap_callback, client_callback });
+bool Reactor<config>::pushSubmissionRing(const IoSqe& cmd, Callback client_callback, SubmitterCtxBase* ctx) noexcept {
+    assert(client_callback.fn && client_callback.ctx && ctx);
+    if constexpr (config.submission_ring_mpsc) {
+        return submission_ring_.push({ cmd, client_callback, ctx });
+    } else {
+        std::unreachable(); // not yet implemented
+    }
+}
+
+template <Config config>
+size_t Reactor<config>::pushSubmissionRing(std::span<const Submission> submissions, SubmitterCtxBase* ctx) noexcept {
+    assert(ctx);
+    return submission_ring_.push(submissions.size(), [&](size_t i, SubmissionRingEntry& entry) {
+        const Submission& submission{ submissions[i] };
+        assert(entry.client_callback.fn && entry.client_callback.ctx);
+        entry.cmd             = submission.cmd;
+        entry.client_callback = submission.callback;
+        if constexpr (config.submission_ring_mpsc) {
+            entry.ctx = ctx;
+        } else {
+            std::unreachable(); // not yet implemented
+        }
+        i++;
+    });
 }
 
 template <Config config>
@@ -228,11 +252,18 @@ void Reactor<config>::run(std::stop_token stop_token) {
             if (entry_optional || (entry_optional = submission_ring_.pop())) { // if there's a previous rejected entry, retry. otherwise, get a new entry
                 const SubmissionRingEntry& entry{ *entry_optional };
 
+                SubmitterCtxBase* ctx;
+                if constexpr (config.submission_ring_mpsc) {
+                    ctx = entry.ctx;
+                } else {
+                    std::unreachable(); // not yet implemented
+                }
+                Callback reap_callback{ ctx->reap_callback_fn_ptr, ctx };
                 // submit to shared sq
                 // do this for both reactor & client completors, bc the callback determines how that part gets handled
-                auto req_expected{ shared_sq_->submitIoCmdAsync(entry.cmd, entry.reap_callback, entry.client_callback) };
-                if (req_expected) {
-                    req_expected->release();
+                Request::Handle req{ shared_sq_->submitIoCmdAsync(entry.cmd, reap_callback, entry.client_callback) };
+                if (req) {
+                    req.release();
                     entry_optional.reset();
                 }
                 // else, sq full. we need to reap & retry with the same entry

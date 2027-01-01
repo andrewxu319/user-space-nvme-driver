@@ -17,18 +17,25 @@ namespace nvme_driver::runtime
 template <Config config>
 class Reactor;
 
+template <Channel channel, Config config>
+class Submitter;
+
 template <Channel channel>
 class Completer;
 
 // have this base class so Completer can access num_in_flight without templating on config
 struct SubmitterCtxBase {
     alignas(line) std::atomic<size_t> num_in_flight{ }; // used by drain()
+    Callback::Fn reap_callback_fn_ptr{ }; // TODO: setters & getters for access control?
+
 private:
-    [[maybe_unused]] char padding_[line - sizeof(num_in_flight)]; // pad manually. too tricky to manage alignment for ConditionalVars
+    [[maybe_unused]] char padding_[line - sizeof(num_in_flight) - sizeof(reap_callback_fn_ptr)]; // pad manually. too tricky to manage alignment for ConditionalVars
 };
 
 template <Config config>
 struct SubmitterCtx : public SubmitterCtxBase {
+    // potential todo: move constructor / assignment operator?
+
     // different threads might access the fields at the same time & write to num_in_flight
     // TODO: figure out whether to align sq and completer to cache line
     [[no_unique_address]] ConditionalVar<SqHandle, config.client_submitters> sq;
@@ -57,6 +64,11 @@ struct SubmitterCtx : public SubmitterCtxBase {
     };
 };
 
+struct Submission {
+    IoSqe cmd;
+    Callback callback;
+};
+
 // essentially a moveable handle + underlying resource pattern. but since Submitter/Completer are the only ones exposed to the application, we use short names for those and avoid calling these handles
 // didn't make this a unique_ptr because then we'd have to template SubmitterCtx on channel
 template <Channel channel, Config config>
@@ -70,10 +82,11 @@ public:
     Submitter& operator=(Submitter&& other) noexcept;
 
     bool submit(const IoSqe& cmd, Callback client_callback);
+    size_t submit(std::span<const Submission> submissions); // batched
     bool isDrained() const noexcept;
-    
-    template <typename F = void(*)()> // default to type of yield(). can't deduce this, so must provide explicitly
-    void drain(F&& idle = std::this_thread::yield) const noexcept (std::is_nothrow_invocable_v<F&>); // waits for all of its in flight requests to complete. call this in the destructor
+
+    template <typename F = void (*)()> // default to type of yield(). can't deduce this, so must provide explicitly
+    void drain(F&& idle = std::this_thread::yield) const noexcept(std::is_nothrow_invocable_v<F&>); // waits for all of its in flight requests to complete. call this in the destructor
 
 private:
     Reactor<config>* reactor_;
@@ -84,6 +97,7 @@ template <Channel channel, Config config>
 Submitter<channel, config>::Submitter(SubmitterCtx<config>& ctx, Reactor<config>& reactor)
     : ctx_{ &ctx },
       reactor_{ &reactor } {
+    ctx.reap_callback_fn_ptr = Callback::make<SubmitterCtx<config>::template reap_callback_fn<channel>, SubmitterCtxBase>(nullptr).fn; // the argument doesn't matter
 }
 
 template <Channel channel, Config config>
@@ -106,6 +120,11 @@ Submitter<channel, config>& Submitter<channel, config>::operator=(Submitter&& ot
         return *this;
     }
 
+    drain();
+    if (reactor_) { // catch empty moved-from objects
+        reactor_->deallocateSubmitterCtx(ctx_);
+    }
+
     ctx_     = std::move(other.ctx_);
     reactor_ = std::exchange(other.reactor_, nullptr);
 
@@ -114,22 +133,16 @@ Submitter<channel, config>& Submitter<channel, config>::operator=(Submitter&& ot
 
 template <Channel channel, Config config>
 bool Submitter<channel, config>::submit(const IoSqe& cmd, Callback client_callback) {
-    // construct reap_callback in the reactor to make the pool smaller
-
-    // even for shared sq, we need to construct reap_callback here because the reactor doesn't have access to the channel parameter
-    Callback reap_callback{ Callback::make<SubmitterCtx<config>::template reap_callback_fn<channel>, SubmitterCtxBase>(ctx_) }; // pointer access optimized away
-
     if constexpr (channel.submitter == Agent::Client) {
-        // thread-safe because this sq is private to us
-        auto req_expected{ ctx_->sq->submitIoCmdAsync(cmd, reap_callback, client_callback) };
-
-        if (!req_expected) {
+        Callback reap_callback{ ctx_->reap_callback_fn_ptr, ctx_ };
+        Request::Handle req{ ctx_->sq->submitIoCmdAsync(cmd, reap_callback, client_callback) };
+        if (!req) {
             return false;
         }
-        req_expected->release();
+        req.release();
 
     } else {
-        if (!reactor_->pushSubmissionRing(cmd, reap_callback, client_callback)) {
+        if (!reactor_->pushSubmissionRing(cmd, client_callback, ctx_)) {
             return false;
         }
     }
@@ -140,13 +153,39 @@ bool Submitter<channel, config>::submit(const IoSqe& cmd, Callback client_callba
 }
 
 template <Channel channel, Config config>
+size_t Submitter<channel, config>::submit(std::span<const Submission> submissions) {
+    size_t submitted{ };
+    if constexpr (channel.submitter == Agent::Client) {
+        Callback reap_callback{ ctx_->reap_callback_fn_ptr, ctx_ };
+        for (const Submission& submission : submissions) {
+            const IoSqe& cmd{ submission.cmd };
+            const Callback& client_callback{ submission.callback };
+            assert(client_callback.fn && client_callback.ctx && ctx_);
+            Request::Handle req{ ctx_->sq->post(cmd, reap_callback, client_callback) };
+            if (!req) {
+                break; // full. early exit
+            }
+            req.release();
+            submitted++;
+        }
+        ctx_->sq->ringDoorbell();
+    } else {
+        submitted += reactor_->pushSubmissionRing(submissions, ctx_);
+    }
+
+    ctx_->num_in_flight.fetch_add(submitted, std::memory_order_release); // IMPORTANT: if eventually multiple threads can share a submitter, add submissions.size() to num_in_flight at the start, then subtract the difference at the end. this prevents premature drain by another thread
+
+    return submitted;
+}
+
+template <Channel channel, Config config>
 bool Submitter<channel, config>::isDrained() const noexcept {
     return (ctx_->num_in_flight.load(std::memory_order_acquire) == 0);
 }
 
 template <Channel channel, Config config>
 template <typename F>
-void Submitter<channel, config>::drain(F&& idle) const noexcept (std::is_nothrow_invocable_v<F&>) {
+void Submitter<channel, config>::drain(F&& idle) const noexcept(std::is_nothrow_invocable_v<F&>) {
     while (!isDrained()) {
         idle();
     }

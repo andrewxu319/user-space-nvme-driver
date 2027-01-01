@@ -1,6 +1,23 @@
 this is not a md file because i want to use single line breaks
 
 ## planning
+TODO
+- ring handles, spsc array, batched ring operations
+- randomly generated test cases
+- big stress tests
+- coroutines
+- more allocators
+
+
+
+
+
+
+
+
+
+
+
 multiple ways to send commands
 - synchronous: `submitIoCmdSync()`
 - callback function, `Request` freed by caller
@@ -335,3 +352,22 @@ spmc
 
 mpsc
 - or round robin over multiple spsc's? maybe make it another queue class with the same interface? this is better at high contention
+
+
+how to do batched pushing?
+- if data contiguous, easy---pass a std::span. still needs a copy (extra copying is not the problem here for non contiguous)
+- if non contiguous---some sort of simple generator, or iterator stuff?
+- additional problem---ring holds structs, but caller has each struct member at different places & wants to push in 
+- just reserve a spot for the reap callback in the `Submission` struct? then everything is contiguous
+
+=================================
+batched submissions
+- used in spdk: see paragraph "However, SPDK can do much better..." https://spdk.io/news/2019/05/06/nvme/
+- fewer doorbell writes
+- trades latency for throughput
+
+
+
+
+
+functions pointed to by function pointers have global scope, even if it's a lambda returned by `Callback::make()`

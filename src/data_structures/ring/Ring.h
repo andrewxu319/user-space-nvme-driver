@@ -23,6 +23,9 @@ concept Nullable = (NullablePtr<T> || NullableOptional<T>);
 template <typename T>
 concept SpeculativelyCopyable = (std::is_trivially_copyable_v<T> && sizeof(T) <= line); // the cache line threshold is a bit arbitrary. can tweak
 
+template <typename F, typename T> // constrained type goes first
+concept RingCallback = std::is_nothrow_invocable_v<F&, size_t, T&>;
+
 template <typename R>
 concept Ring = requires(R& ring, R::ValueT item) {
     { ring.push(item) } noexcept -> std::same_as<bool>;

@@ -138,6 +138,7 @@ void Pool<T, Index, Lock, InlineCapacity>::deallocate(T* node) noexcept {
 
 template <TriviallyAllocatable T, AllocatorIndex Index, BasicLockable Lock, int64_t InlineCapacity>
 void Pool<T, Index, Lock, InlineCapacity>::deallocate(Index node) noexcept {
+    std::scoped_lock l{ lock_ };
     std::destroy_at(&data_[node].value); // Node's deleter doesnt actually destroy it
     data_[node].next = freelist_;
     freelist_        = node;

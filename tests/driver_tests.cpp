@@ -198,13 +198,13 @@ bool testAsync(const std::string& bdf) {
         }
     };
     Callback wr_callback{ Callback::make<wr_callback_lambda, const std::string_view>(&wr_ctx) };
-    auto wr_req_expected{ sq->submitIoCmdAsync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
-                                                 1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                 0, // slba upper 32 bits
-                                                 (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
-                                                 0, 0, 0 },
-                                               wr_callback) };
-    logging::checkCondition(wr_req_expected.has_value());
+    Request::Handle wr_req{ sq->submitIoCmdAsync({ IoSqe::Opcode::Write, Sqe::Psdt::Prp, false, false, 1, 0, wr_buf.raw.getIova(), 0,
+                                                   1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                   0, // slba upper 32 bits
+                                                   (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
+                                                   0, 0, 0 },
+                                                 wr_callback) };
+    logging::checkCondition(wr_req != nullptr);
 
     // send read request
     static constexpr std::string_view rd_ctx{ "Read command callback context successfully interpreted" };
@@ -218,13 +218,13 @@ bool testAsync(const std::string& bdf) {
         }
     };
     Callback rd_callback{ Callback::make<rd_callback_lambda, const std::string_view>(&rd_ctx) };
-    auto rd_req_expected{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
-                                                 1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                 0, // slba upper 32 bits
-                                                 static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
-                                                 0, 0, 0 },
-                                               rd_callback) };
-    logging::checkCondition(rd_req_expected.has_value());
+    Request::Handle rd_req{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
+                                                   1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                   0, // slba upper 32 bits
+                                                   static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+                                                   0, 0, 0 },
+                                                 rd_callback) };
+    logging::checkCondition(rd_req != nullptr);
 
     std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for commands to complete
 
@@ -281,20 +281,18 @@ bool testSqFull(const std::string& bdf) {
             }
         };
         Callback rd_callback{ Callback::make<rd_callback_lambda, int>(&output[i]) }; // ctx is the attempt #
-        auto rd_req_expected{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
+        Request::Handle rd_req{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
                                                      1000, // slba lower 32 bits: "starting lba". arbitrary block number
                                                      0, // slba upper 32 bits
                                                      static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
                                                      0, 0, 0 },
                                                    rd_callback) };
 
-        if (rd_req_expected.has_value()) {
+        if (rd_req) {
             success_count++;
-            reqs.push_back(std::move(*rd_req_expected));
-        } else if (rd_req_expected.error() == SubmissionQueue::Status::Full) {
-            failure_count++;
+            reqs.push_back(std::move(rd_req));
         } else {
-            logging::checkCondition(false);
+            failure_count++;
         }
     }
 
@@ -347,20 +345,18 @@ bool testOrphan(const std::string& bdf) {
             }
         };
         Callback rd_callback{ Callback::make<rd_callback_lambda, int>(&output[i]) }; // ctx is the attempt #
-        auto rd_req_expected{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
+        auto rd_req{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
                                                      1000, // slba lower 32 bits: "starting lba". arbitrary block number
                                                      0, // slba upper 32 bits
                                                      static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
                                                      0, 0, 0 },
                                                    rd_callback) };
 
-        if (rd_req_expected.has_value()) {
+        if (rd_req) {
             // orphan the first depth - 1 requests. make them go out of scope at the end of loop iteration
             if (i >= depth - 1) {
-                reqs.push_back(std::move(*rd_req_expected));
+                reqs.push_back(std::move(rd_req));
             }
-        } else {
-            logging::checkCondition(rd_req_expected.error() == SubmissionQueue::Status::Full);
         }
     }
 

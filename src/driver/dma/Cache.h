@@ -44,6 +44,7 @@ private:
     Allocator<Policy>& allocator_;
 
     static_assert(Capacities.size() == Policy::num_size_classes && std::same_as<typename decltype(Capacities)::value_type, size_t>); // enforce Capacities size & value type
+    static_assert(std::ranges::all_of(Capacities, [](size_t capacity) { return capacity >= 2; }));
 };
 
 template <RangeAllocationPolicy Policy, std::array Capacities>

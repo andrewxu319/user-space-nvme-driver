@@ -76,24 +76,25 @@ struct OpWithBlockIdx {
     size_t block_idx; // fill this with getBlockIdx during construction
 };
 
-template <Topology topology, auto workload>
+template <Topology topology, auto workload, bool batch_submit = false>
 bool run(const std::string& bdf) {
     // workload setup
+    // clang-format off
     static constexpr auto workload_info{ // can't unpack here. something to do with constexpr i forgot
-                                         [&] {
-                                             uint16_t block_idx{ };
-                                             std::array<OpWithBlockIdx, workload.size()> result{ };
-                                             for (size_t i{ }; i < workload.size(); i++) {
-                                                 result[i] = {
-                                                     workload[i].tid,
-                                                     workload[i].size_blocks,
-                                                     block_idx
-                                                 };
-                                                 block_idx += workload[i].size_blocks;
-                                             }
-                                             return std::pair{ result, block_idx };
-                                         }()
-    };
+        [&] {
+            uint16_t block_idx{ };
+            std::array<OpWithBlockIdx, workload.size()> result{ };
+            for (size_t i{ }; i < workload.size(); i++) {
+                result[i] = {
+                    workload[i].tid,
+                    workload[i].size_blocks,
+                    block_idx
+                };
+                block_idx += workload[i].size_blocks;
+            }
+            return std::pair{ result, block_idx };
+        }()
+    }; // clang-format on
     static constexpr auto workload_with_block_idx{ workload_info.first };
     static constexpr uint32_t num_blocks{ workload_info.second };
 
@@ -275,6 +276,8 @@ bool run(const std::string& bdf) {
                 }
 
                 auto this_threads_workload{ workload_with_block_idx | std::views::filter([](OpWithBlockIdx op) { return op.tid == Tid; }) };
+                ConditionalVar<std::vector<Submission>, batch_submit> batched_submissions{ };
+                if constexpr (batch_submit) batched_submissions.reserve(std::ranges::distance(this_threads_workload));
                 for (OpWithBlockIdx op : this_threads_workload) {
                     Iova prp1{ rd_buf.raw.getIova() + op.block_idx * lba };
                     Iova prp2{ (prp1 / device_page_size + 1) * device_page_size }; // start of next page. if the buffer doesn't cross page boundaries, prp2 is ignored, so value doesnt matter
@@ -299,9 +302,21 @@ bool run(const std::string& bdf) {
                         }
                     };
                     Callback callback{ Callback::make<callback_lambda, std::atomic<size_t>>(&num_ops_completed) };
-                    while (!submitter->submit(cmd, callback)) {
-                        std::this_thread::yield();
-                    } // retry until successful
+
+                    if constexpr (batch_submit) {
+                        batched_submissions.emplace_back(cmd, callback);
+                    } else {
+                        while (!submitter->submit(cmd, callback)) {
+                            std::this_thread::yield();
+                        } // retry until successful
+                    }
+                }
+
+                if constexpr (batch_submit) {
+                    std::span<const Submission> remaining{ batched_submissions };
+                    while (!remaining.empty()) {
+                        remaining = remaining.subspan(submitter->submit(remaining)); // remove successfully submitted submissions
+                    }
                 }
             }
 
@@ -352,6 +367,7 @@ bool testBasic(const std::string& bdf) {
             .max_num_client_submitters = 1,
             .max_num_client_completers = 1,
             .submission_ring_capacity = 8
+,           .submission_ring_mpsc = true
         },
         .cq_depth = 8,
         .shared_sq_depth = 8,
@@ -395,7 +411,8 @@ bool testClientClient(const std::string& bdf) {
             .client_completers = true,
             .max_num_client_submitters = 4,
             .max_num_client_completers = 4,
-            .submission_ring_capacity = 16 // slightly too small. test retrying
+            .submission_ring_capacity = 16, // slightly too small. test retrying
+            .submission_ring_mpsc = true
         },
         .cq_depth = 16,
         .shared_sq_depth = 16,
@@ -444,64 +461,6 @@ bool testClientClient(const std::string& bdf) {
     return run<topology, workload>(bdf);
 }
 
-bool testClientReactor(const std::string& bdf) {
-    static constexpr size_t num_threads{ 8 };
-    static constexpr Topology<num_threads> topology{ // clang-format off
-        .config = {
-            .client_submitters = true,
-            .reactor_submitters = false,
-            .client_completers = false,
-            .max_num_client_submitters = 8,
-            .max_num_client_completers = 0,
-            .submission_ring_capacity = 16 // slightly too small. test retrying
-        },
-        .cq_depth = 8,
-        .shared_sq_depth = 8,
-        .thread_configs = [] {
-            std::array<ThreadConfig, num_threads> result{};
-            result.fill(
-                ThreadConfig{
-                    .channel_config = {
-                        .submitter = Agent::Client,
-                        .completer = Agent::Reactor,
-                        .completer_ring_capacity = 7,
-                        .share_completer = false
-                    },
-                    .submitter_config = {
-                        .sq_depth = 8,
-                        .valid = true
-                    },
-                    .completer_config = {
-                        .valid = false
-                    }
-                }
-            );
-            return result;
-        }()
-    }; // clang_format on
-
-    static constexpr std::array workload{
-        Op{ 0, 6 },
-        Op{ 1, 5 },
-        Op{ 2, 4 },
-        Op{ 3, 3 },
-        Op{ 4, 2 },
-        Op{ 5, 1 },
-        Op{ 6, 5 },
-        Op{ 7, 9 },
-        Op{ 7, 8 },
-        Op{ 6, 7 },
-        Op{ 5, 6 },
-        Op{ 4, 5 },
-        Op{ 3, 4 },
-        Op{ 2, 3 },
-        Op{ 1, 2 },
-        Op{ 0, 1 }
-    };
-
-    return run<topology, workload>(bdf);
-}
-
 // try sharing the completer
 bool testReactorClient(const std::string& bdf) {
     static constexpr size_t num_threads{ 8 };
@@ -512,7 +471,8 @@ bool testReactorClient(const std::string& bdf) {
             .client_completers = true,
             .max_num_client_submitters = 7,
             .max_num_client_completers = 1,
-            .submission_ring_capacity = 4 // very small. test retrying
+            .submission_ring_capacity = 4 ,// very small. test retrying
+            .submission_ring_mpsc = true
         },
         .cq_depth = 16,
         .shared_sq_depth = 4, // very small. test retrying
@@ -565,8 +525,69 @@ bool testReactorClient(const std::string& bdf) {
     return run<topology, workload>(bdf);
 }
 
+template <bool batch_submit>
+static bool testClientReactor(const std::string& bdf) {
+    static constexpr size_t num_threads{ 8 };
+    static constexpr Topology<num_threads> topology{ // clang-format off
+        .config = {
+            .client_submitters = true,
+            .reactor_submitters = false,
+            .client_completers = false,
+            .max_num_client_submitters = 8,
+            .max_num_client_completers = 0,
+            .submission_ring_capacity = 16, // slightly too small. test retrying
+            .submission_ring_mpsc = true
+        },
+        .cq_depth = 8,
+        .shared_sq_depth = 8,
+        .thread_configs = [] {
+            std::array<ThreadConfig, num_threads> result{};
+            result.fill(
+                ThreadConfig{
+                    .channel_config = {
+                        .submitter = Agent::Client,
+                        .completer = Agent::Reactor,
+                        .completer_ring_capacity = 7,
+                        .share_completer = false
+                    },
+                    .submitter_config = {
+                        .sq_depth = 8,
+                        .valid = true
+                    },
+                    .completer_config = {
+                        .valid = false
+                    }
+                }
+            );
+            return result;
+        }()
+    }; // clang_format on
+
+    static constexpr std::array workload{
+        Op{ 0, 6 },
+        Op{ 1, 5 },
+        Op{ 2, 4 },
+        Op{ 3, 3 },
+        Op{ 4, 2 },
+        Op{ 5, 1 },
+        Op{ 6, 5 },
+        Op{ 7, 9 },
+        Op{ 7, 8 },
+        Op{ 6, 7 },
+        Op{ 5, 6 },
+        Op{ 4, 5 },
+        Op{ 3, 4 },
+        Op{ 2, 3 },
+        Op{ 1, 2 },
+        Op{ 0, 1 }
+    };
+
+    return run<topology, workload, batch_submit>(bdf);
+}
+
 // try sharing the completer
-bool testReactorReactor(const std::string& bdf) {
+template <bool batch_submit>
+static bool testReactorReactor(const std::string& bdf) {
     static constexpr size_t num_threads{ 8 };
     static constexpr Topology<num_threads> topology{ // clang-format off
         .config = {
@@ -575,7 +596,8 @@ bool testReactorReactor(const std::string& bdf) {
             .client_completers = false,
             .max_num_client_submitters = 8,
             .max_num_client_completers = 0,
-            .submission_ring_capacity = 4 // very small. test retrying
+            .submission_ring_capacity = 4 ,// very small. test retrying
+            .submission_ring_mpsc = true
         },
         .cq_depth = 4, // very small. test retrying
         .shared_sq_depth = 4, // very small. test retrying
@@ -625,6 +647,23 @@ bool testReactorReactor(const std::string& bdf) {
     return run<topology, workload>(bdf);
 }
 
+bool testClientReactor(const std::string& bdf) {
+    return testClientReactor<false>(bdf);
+}
+
+bool testReactorReactor(const std::string& bdf) {
+    return testReactorReactor<false>(bdf);
+}
+
+bool testClientReactorBatched(const std::string& bdf) {
+    return testClientReactor<true>(bdf);
+}
+
+
+bool testReactorReactorBatched(const std::string& bdf) {
+    return testReactorReactor<true>(bdf);
+}
+
 // THIS IS SUPPOSED TO THROW AN ERROR
 // IT'S SUPPOSED TO SAY "Error! Condition failed at..." SOMEWHERE IN Submitter.h IN reap_callback_fn()
 // it's not supposed to hit the std::unreachable()
@@ -639,6 +678,7 @@ bool testCompleterQueueFull(const std::string&) {
             .max_num_client_submitters = 1,
             .max_num_client_completers = 1,
             .submission_ring_capacity = 8
+,           .submission_ring_mpsc = true
         },
         .cq_depth = 8,
         .shared_sq_depth = 8,

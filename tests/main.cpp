@@ -63,9 +63,11 @@ int main(int argc, char* argv[]) {
     RUN_TEST(dma::testCacheEmptyFull);
     RUN_TEST(runtime::testBasic);
     RUN_TEST(runtime::testClientClient);
-    RUN_TEST(runtime::testClientReactor);
     RUN_TEST(runtime::testReactorClient);
+    RUN_TEST(runtime::testClientReactor);
     RUN_TEST(runtime::testReactorReactor);
+    RUN_TEST(runtime::testClientReactorBatched);
+    RUN_TEST(runtime::testReactorReactorBatched);
     // RUN_TEST(runtime::testCompleterQueueFull); // THIS IS SUPPOSED TO THROW AND TERMINATE THE PROGRAM
 
     std::println("Passed: {}", passed);
