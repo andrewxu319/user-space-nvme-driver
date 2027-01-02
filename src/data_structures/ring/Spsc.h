@@ -25,8 +25,14 @@ public:
 
 private:
     std::conditional_t<Inline, std::array<T, Capacity>, std::vector<T>> data_; // if not inlined, data_ gets its own cache line => vector's extra storage doesnt matter. using this instead of unique_ptr<array> simplifies the code
+
+    // cache line
     alignas(line) std::atomic<size_t> head_; // inclusive. next slot to pop
+    size_t tail_cached_; // index caching https://rigtorp.se/ringbuffer/
+
+    // cache line
     alignas(line) std::atomic<size_t> tail_; // exclusive. next empty slot (to push into)
+    size_t head_cached_;
 
     // do this to avoid assuming default constructibility
     // can't use ternary operator because it needs the return types to be identical
@@ -47,7 +53,9 @@ template <typename T, size_t Capacity, bool Inline>
 Spsc<T, Capacity, Inline>::Spsc()
     : data_{ },
       head_{ 0 },
-      tail_{ 0 } {
+      tail_cached{ 0 },
+      tail_{ 0 },
+      head_cached_{ 0 } {
     if constexpr (!Inline) {
         data_.resize(Capacity); // value initializes
     }
@@ -56,10 +64,15 @@ Spsc<T, Capacity, Inline>::Spsc()
 template <typename T, size_t Capacity, bool Inline>
 bool Spsc<T, Capacity, Inline>::push(T item) noexcept { // if T is moveable, it gets move constructed into item
     size_t tail_local{ tail_.load(std::memory_order_relaxed) }; // relaxed bc producer is the only one that writes to tail => store is always visible
-    size_t head_local{ head_.load(std::memory_order_acquire) };
+
     // theres a chance we pop now => false failure
-    if (tail_local == head_local + Capacity) { // if full
-        return false;
+    if (tail_local == head_cached_ + Capacity) { // if full
+        size_t head_cached_new{ head_.load(std::memory_order_acquire) };
+        if (head_cached_new == head_cached_) { // double check with new value. also, check equality with head_cached_new to safe an add... idk if that actually saves an add
+            head_cached_ = head_cached_new;
+            return false;
+        }
+        head_cached_ = head_cached_new;
     }
 
     data_[tail_local % Capacity] = std::move(item); // todo: if we actually use this for something moveable, optimize away the extra move. or maybe compiler already does it?
@@ -70,9 +83,11 @@ bool Spsc<T, Capacity, Inline>::push(T item) noexcept { // if T is moveable, it 
 template <typename T, size_t Capacity, bool Inline>
 std::conditional_t<Nullable<T>, T, std::optional<T>> Spsc<T, Capacity, Inline>::pop() noexcept {
     size_t head_local{ head_.load(std::memory_order_relaxed) }; // relaxed bc consumer is the only one that writes to head => store is always visible
-    size_t tail_local{ tail_.load(std::memory_order_acquire) };
-    if (head_local == tail_local) {
-        return null_;
+    if (head_local == tail_cached_) {
+        tail_cached_ = tail_.load(std::memory_order_acquire);
+        if (head_local == tail_cached_) {
+            return null_;
+        }
     }
 
     T result{ std::move(data_[head_local % Capacity]) };

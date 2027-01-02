@@ -2,9 +2,9 @@ this is not a md file because i want to use single line breaks
 
 ## planning
 TODO
-- ring handles, spsc array, batched ring operations
+- ring handles, spsc array, batched ring popping
 - randomly generated test cases
-- big stress tests
+- big stress tests / benchmarks
 - coroutines
 - more allocators
 
@@ -359,6 +359,16 @@ how to do batched pushing?
 - if non contiguous---some sort of simple generator, or iterator stuff?
 - additional problem---ring holds structs, but caller has each struct member at different places & wants to push in 
 - just reserve a spot for the reap callback in the `Submission` struct? then everything is contiguous
+
+
+index caching https://rigtorp.se/ringbuffer/ https://www.reddit.com/r/cpp/comments/1s2cue8/optimizing_a_lockfree_ring_buffer/
+don't do it (FOR NOW) for producers in mpsc or consumers in spmc
+also can't do it for consumer in mpsc because it doesn't check tail in pop()
+either atomics (moderately expensive bc of cache thrashing, but still compiles to `mov` so less expensive than cas on x86) 
+or per-thread
+actualy viable: arrays of cache line-aligned counters, one per thread. alr have thread limits for submitters & completers i think. but then need pool to allocate thread ids <============= DO THIS LATER
+- trades latency for throughput
+
 
 =================================
 batched submissions
