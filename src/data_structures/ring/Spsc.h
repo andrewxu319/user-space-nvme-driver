@@ -53,7 +53,7 @@ template <typename T, size_t Capacity, bool Inline>
 Spsc<T, Capacity, Inline>::Spsc()
     : data_{ },
       head_{ 0 },
-      tail_cached{ 0 },
+      tail_cached_{ 0 },
       tail_{ 0 },
       head_cached_{ 0 } {
     if constexpr (!Inline) {

@@ -9,6 +9,19 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(CMAKE_CXX_COMPILER "g++" CACHE STRING "C++ compiler" FORCE)
 endif()
 
+Project(UserSpaceNVMeDriver LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# google test
+include(FetchContent)
+FetchContent_Declare(
+  googletest
+  URL https://github.com/google/googletest/archive/03597a01ee50ed33e9dfd640b249b4be3799d395.zip
+)
+FetchContent_MakeAvailable(googletest)
+
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(EMIT_ASM_DEFAULT ON)
     set(SANITIZER_DEFAULT ON)
@@ -19,11 +32,6 @@ else()
     set(SANITIZER_DEFAULT OFF)
     set(LTO_DEFAULT ON)
 endif()
-
-Project(UserSpaceNVMeDriver LANGUAGES CXX)
-
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(EMIT_ASM "Emit assembly" %{EMIT_ASM_DEFAULT})
 if(EMIT_ASM)

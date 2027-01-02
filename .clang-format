@@ -23,3 +23,5 @@ AlignConsecutiveAssignments: Consecutive
 SpaceInEmptyParentheses: false
 AlignOperands: DontAlign
 ContinuationIndentWidth: 4
+FixNamespaceComments: true
+ShortNamespaceLines: 1

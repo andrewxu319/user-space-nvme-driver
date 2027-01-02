@@ -1,6 +1,6 @@
 // good place to do more compile time functional programming to generate expected outputs (definitely overkill)
 
-#include "dma_tests.h"
+#include "testing.h"
 
 #include "driver/NvmeDriver.h"
 #include "driver/dma/Allocator.h"
@@ -20,117 +20,115 @@ using namespace nvme_driver::dma;
 namespace nvme_driver::testing::dma
 {
 
-namespace // for internal linkage
-{
+class DmaTest : public ::testing::Test {
+protected:
+    NvmeDriver driver_{ bdf };
 
-struct Op {
-    enum class Opcode {
-        Allocate,
-        Deallocate,
-        Sync
+    struct Op {
+        enum class Opcode {
+            Allocate,
+            Deallocate,
+            Sync
+        };
+
+        static constexpr size_t invalid{ 0 }; // random value for dealloc_slot. definitely not the safest thing to do, but i dont want to overcomplicate it
+
+        Opcode opcode;
+        size_t latch_idx{ };
+        uint32_t size{ };
+        uint8_t size_class_idx{ };
+        size_t dealloc_slot{ }; // slot to deallocate from
+        bool use_templated_functions{ };
+        size_t allocator_free_exp{ }; // expected # of free chunks in allocator
+        size_t cache_free_exp{ }; // expected # of free chunks in allocator
+        bool failure_exp{ }; // whether the allocation should fail due to running out of buffers
     };
 
-    static constexpr size_t invalid{ 0 }; // random value for dealloc_slot. definitely not the safest thing to do, but i dont want to overcomplicate it
+    template <Op op_param>
+    static bool testOp(auto& allocator, auto& cache, auto size_classes, auto& latches, std::optional<Buffer>& alloc_slot, std::optional<Buffer>& dealloc_slot) {
+        static constexpr Op op{ op_param };
+        if constexpr (op.opcode == Op::Opcode::Allocate) {
+            if constexpr (op.use_templated_functions) {
+                alloc_slot = std::move(cache.template allocate<op.size>());
+            } else {
+                alloc_slot = std::move(cache.allocate(op.size));
+            }
 
-    Opcode opcode;
-    size_t latch_idx{ };
-    uint32_t size{ };
-    uint8_t size_class_idx{ };
-    size_t dealloc_slot{ }; // slot to deallocate from
-    bool use_templated_functions{ };
-    size_t allocator_free_exp{ }; // expected # of free chunks in allocator
-    size_t cache_free_exp{ }; // expected # of free chunks in allocator
-    bool failure_exp{ }; // whether the allocation should fail due to running out of buffers
-};
+            if constexpr (op.failure_exp) {
+                EXPECT_TRUE(!(*alloc_slot)); // should be an invalid buffer handle
+            } else {
+                // iova and vaddr must be chunk aligned
+                EXPECT_EQ(alloc_slot->getIova() % alloc_slot->getSize(), 0);
+                EXPECT_EQ(reinterpret_cast<std::uintptr_t>(alloc_slot->getVaddr()) % alloc_slot->getSize(), 0);
 
-template <Op op_param>
-bool testOp(auto& allocator, auto& cache, auto size_classes, auto& latches, std::optional<Buffer>& alloc_slot, std::optional<Buffer>& dealloc_slot) {
-    static constexpr Op op{ op_param };
-    if constexpr (op.opcode == Op::Opcode::Allocate) {
-        if constexpr (op.use_templated_functions) {
-            alloc_slot = std::move(cache.template allocate<op.size>());
+                // check allocation size
+                EXPECT_EQ(alloc_slot->getSize(), size_classes[op.size_class_idx]);
+            }
+        } else if constexpr (op.opcode == Op::Opcode::Deallocate) {
+            if constexpr (op.use_templated_functions) {
+                cache.template deallocate<op.size>(std::move(*dealloc_slot));
+            } else {
+                cache.deallocate(std::move(*dealloc_slot));
+            }
+            dealloc_slot = std::nullopt;
         } else {
-            alloc_slot = std::move(cache.allocate(op.size));
+            latches[op.latch_idx].arrive_and_wait();
+            return true;
         }
 
-        if constexpr (op.failure_exp) {
-            logging::checkCondition(!(*alloc_slot));
-        } else {
-            // iova and vaddr must be chunk aligned
-            logging::checkCondition(alloc_slot->getIova() % alloc_slot->getSize() == 0);
-            logging::checkCondition(reinterpret_cast<std::uintptr_t>(alloc_slot->getVaddr()) % alloc_slot->getSize() == 0);
+        size_t allocator_free_actual{ allocator.policy.getNumFree(op.size_class_idx) };
+        size_t cache_free_actual{ cache.getNumFree(op.size_class_idx) };
 
-            // check allocation size
-            logging::checkCondition(alloc_slot->getSize() == size_classes[op.size_class_idx]);
+        logging::debugLog("DMA op: allocator free actual {} (expected {}), cache free actual {} (expected {}).", allocator_free_actual, op.allocator_free_exp, cache_free_actual, op.cache_free_exp);
+
+        return (allocator_free_actual == op.allocator_free_exp) && (cache_free_actual == op.cache_free_exp);
+    }
+
+    template <std::array ops>
+    static bool testOps(auto& allocator, auto& cache, auto size_classes, auto& buffers_in_use, auto& latches) { // pass buffer_in_use so we can test using those buffers to send commands
+        // compiler deduces <size_t... idx> from the runtime arguments, which in turn come from std::make_index_sequence
+        // common pattern---use immediately invoked lambda expression to initialize an object as a function of template parameters
+        // loop doesnt work because ops[idx] is used as a template argument
+        std::array<bool, ops.size()> results{ [&]<size_t... idx>(std::index_sequence<idx...>) {
+            return std::array<bool, ops.size()>{
+                testOp<ops[idx]>(allocator, cache, size_classes, latches, buffers_in_use[idx], buffers_in_use[ops[idx].dealloc_slot])...
+            };
+        }(std::make_index_sequence<ops.size()>{ }) };
+        for (size_t i{ }; i < results.size(); i++) {
+            EXPECT_TRUE(results[i]); // for easy inspection of the index
+            if (!results[i]) {
+                return false;
+            }
         }
-    } else if constexpr (op.opcode == Op::Opcode::Deallocate) {
-        if constexpr (op.use_templated_functions) {
-            cache.template deallocate<op.size>(std::move(*dealloc_slot));
-        } else {
-            cache.deallocate(std::move(*dealloc_slot));
-        }
-        dealloc_slot = std::nullopt;
-    } else {
-        latches[op.latch_idx].arrive_and_wait();
         return true;
     }
 
-    size_t allocator_free_actual{ allocator.policy.getNumFree(op.size_class_idx) };
-    size_t cache_free_actual{ cache.getNumFree(op.size_class_idx) };
-
-    logging::debugLog("DMA op: allocator free actual {} (expected {}), cache free actual {} (expected {}).", allocator_free_actual, op.allocator_free_exp, cache_free_actual, op.cache_free_exp);
-
-    return (allocator_free_actual == op.allocator_free_exp) && (cache_free_actual == op.cache_free_exp);
-}
-
-template <std::array ops>
-bool testOps(auto& allocator, auto& cache, auto size_classes, auto& buffers_in_use, auto& latches) { // pass buffer_in_use so we can test using those buffers to send commands
-    // compiler deduces <size_t... idx> from the runtime arguments, which in turn come from std::make_index_sequence
-    // common pattern---use immediately invoked lambda expression to initialize an object as a function of template parameters
-    // loop doesnt work because ops[idx] is used as a template argument
-    std::array<bool, ops.size()> results{ [&]<size_t... idx>(std::index_sequence<idx...>) {
-        return std::array<bool, ops.size()>{
-            testOp<ops[idx]>(allocator, cache, size_classes, latches, buffers_in_use[idx], buffers_in_use[ops[idx].dealloc_slot])...
+    template <typename... Arrs> // pack of Op arrays
+    static consteval size_t countLatches(const Arrs&... arrs) {
+        size_t count{ };
+        auto fn{
+            [&](const auto& arr) {
+                for (const Op& op : arr) {
+                    count = std::max(op.latch_idx + 1, count);
+                }
+            }
         };
-    }(std::make_index_sequence<ops.size()>{ }) };
-    for (size_t i{ }; i < results.size(); i++) {
-        logging::checkCondition(results[i]); // for easy inspection of the index
-        if (!results[i]) {
-            return false;
-        }
+        (fn(arrs), ...);
+        return count;
     }
-    return true;
-}
 
-template <typename... Arrs> // pack of Op arrays
-consteval size_t countLatches(const Arrs&... arrs) {
-    size_t count{ };
-    auto fn{
-        [&](const auto& arr) {
-        for (const Op& op : arr) {
-            count = std::max(op.latch_idx + 1, count);
-        }
+    template <size_t N>
+    static std::array<std::latch, N> makeLatches(size_t num_threads) {
+        auto makeLatch([&]<size_t>() { // template size_t to discard idx
+            return std::latch{ static_cast<std::ptrdiff_t>(num_threads) };
+        });
+        return [&]<size_t... idx>(std::index_sequence<idx...>) {
+            return std::array<std::latch, N>{ makeLatch.template operator()<idx>()... };
+        }(std::make_index_sequence<N>{ });
     }
-    };
-    (fn(arrs), ...);
-    return count;
-}
+};
 
-template <size_t N>
-std::array<std::latch, N> makeLatches(size_t num_threads) {
-    auto makeLatch([&]<size_t>() { // template size_t to discard idx
-        return std::latch{ static_cast<std::ptrdiff_t>(num_threads) };
-    });
-    return [&]<size_t... idx>(std::index_sequence<idx...>) {
-        return std::array<std::latch, N>{ makeLatch.template operator()<idx>()... };
-    }(std::make_index_sequence<N>{ });
-}
-
-} // anonymous namespace
-
-bool testCacheBasic(const std::string& bdf) {
-    NvmeDriver driver{ bdf };
-
+TEST_F(DmaTest, CacheBasic) {
     constexpr uint8_t num_size_classes{ 2 };
     constexpr std::array<uint32_t, num_size_classes> size_classes{ 4096u, 512u };
     constexpr std::array<size_t, num_size_classes> allocator_capacities{ 16uz, 16uz };
@@ -138,7 +136,7 @@ bool testCacheBasic(const std::string& bdf) {
     using Policy = SegregatedPool<size_classes>;
     constexpr size_t num_threads{ 1 };
 
-    Allocator allocator{ driver.makeDmaAllocator<Policy>(allocator_capacities) };
+    Allocator allocator{ driver_.makeDmaAllocator<Policy>(allocator_capacities) };
     Cache<Policy, cache_capacities> cache{ allocator };
 
     static constexpr std::array ops{
@@ -151,12 +149,10 @@ bool testCacheBasic(const std::string& bdf) {
 
     std::array<std::optional<Buffer>, ops.size()> buffers_in_use{ };
     auto latches{ makeLatches<countLatches(ops)>(num_threads) };
-    return testOps<ops>(allocator, cache, size_classes, buffers_in_use, latches);
+    EXPECT_TRUE(testOps<ops>(allocator, cache, size_classes, buffers_in_use, latches));
 }
 
-bool testCacheEmptyFull(const std::string& bdf) {
-    NvmeDriver driver{ bdf };
-
+TEST_F(DmaTest, CacheEmptyFull) {
     constexpr uint8_t num_size_classes{ 2 };
     constexpr std::array<uint32_t, num_size_classes> size_classes{ 4096u, 512u };
     constexpr std::array<size_t, num_size_classes> allocator_capacities{ 16uz, 9uz }; // see if it works when capacities is not a power of 2
@@ -164,7 +160,7 @@ bool testCacheEmptyFull(const std::string& bdf) {
     using Policy = SegregatedPool<size_classes>;
     constexpr size_t num_threads{ 1 };
 
-    Allocator allocator{ driver.makeDmaAllocator<Policy>(allocator_capacities) };
+    Allocator allocator{ driver_.makeDmaAllocator<Policy>(allocator_capacities) };
     Cache<Policy, cache_capacities> cache{ allocator };
 
     static constexpr std::array ops{
@@ -233,20 +229,20 @@ bool testCacheEmptyFull(const std::string& bdf) {
 
     std::array<std::optional<Buffer>, ops.size()> buffers_in_use{ };
     auto latches{ makeLatches<countLatches(ops)>(num_threads) }; // this will be empty
-    logging::checkCondition(testOps<ops>(allocator, cache, size_classes, buffers_in_use, latches));
+    EXPECT_TRUE(testOps<ops>(allocator, cache, size_classes, buffers_in_use, latches));
 
     /////////////////////////////////////////////////////
-    // copied from testing::driver::testWriteReadOneBlock
-    CqHandle cq{ driver.makeCq(32) };
-    SqHandle sq{ driver.makeSq(32, cq) };
+    // copied from testing::driver_::testWriteReadOneBlock
+    CqHandle cq{ driver_.makeCq(32) };
+    SqHandle sq{ driver_.makeSq(32, cq) };
 
     constexpr uint32_t num_blocks{ 1 };
     constexpr uint32_t arr_size_bytes{ 512 };
     constexpr uint32_t arr_size_elements{ arr_size_bytes / static_cast<uint32_t>(sizeof(uint32_t)) };
     ScopedBuffer wr_buf{ std::move(*buffers_in_use[buffers_in_use.size() - 2]), cache };
-    logging::checkCondition(wr_buf.raw.getSize() > 0);
+    EXPECT_GT(wr_buf.raw.getSize(), 0);
     ScopedBuffer rd_buf{ std::move(*buffers_in_use[buffers_in_use.size() - 1]), cache };
-    logging::checkCondition(rd_buf.raw.getSize() > 0);
+    EXPECT_GT(rd_buf.raw.getSize(), 0);
 
     uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.raw.getVaddr()) };
     std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
@@ -261,9 +257,9 @@ bool testCacheEmptyFull(const std::string& bdf) {
                                                     (num_blocks - 1) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
                                                     0, 0, 0 },
                                                   std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(wr_cqe_req_expected.has_value());
+    EXPECT_TRUE(wr_cqe_req_expected.has_value());
     const Cqe& wr_cqe{ *wr_cqe_req_expected };
-    logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
+    EXPECT_EQ(wr_cqe.getStatus().sc, Cqe::StatusCode::Success);
     logging::printCqe(wr_cqe);
 
     // send read request
@@ -273,11 +269,11 @@ bool testCacheEmptyFull(const std::string& bdf) {
                                                     num_blocks - 1, // nlb = num_blocks - 1, fua = 0, lr = 0
                                                     0, 0, 0 },
                                                   std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(rd_cqe_req_expected.has_value());
+    EXPECT_TRUE(rd_cqe_req_expected.has_value());
     const Cqe& rd_cqe{ *rd_cqe_req_expected };
-    logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
+    EXPECT_EQ(rd_cqe.getStatus().sc, Cqe::StatusCode::Success);
     logging::printCqe(rd_cqe);
 
-    return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+    EXPECT_EQ(memcmp(wr_arr, rd_arr, arr_size_bytes), 0);
 }
-}
+} // namespace nvme_driver::testing::dma

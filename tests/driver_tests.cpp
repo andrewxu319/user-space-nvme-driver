@@ -1,4 +1,4 @@
-#include "driver_tests.h"
+#include "testing.h"
 
 #include "driver/NvmeDriver.h"
 #include "driver/dma/Allocator.h"
@@ -19,21 +19,21 @@
 namespace nvme_driver::testing::driver
 {
 
-bool testFlush(const std::string& bdf) {
+TEST(DriverTests, Flush) {
     NvmeDriver driver{ bdf };
     CqHandle cq{ driver.makeCq(32) };
     SqHandle sq{ driver.makeSq(32, cq) };
     auto dma_allocator{ driver.makeDmaAllocator<SegregatedPool<std::array{ 512u }>>(std::array{ 2uz }) };
 
     auto cqe_req_expected{ sq->submitIoCmdSync({ IoSqe::Opcode::Flush, Sqe::Psdt::Prp, false, false, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(cqe_req_expected.has_value());
+    EXPECT_TRUE(cqe_req_expected.has_value());
 
     const Cqe& cqe{ *cqe_req_expected };
     logging::printCqe(cqe);
-    return cqe.getStatus().sc == Cqe::StatusCode::Success;
+    EXPECT_EQ(cqe.getStatus().sc, Cqe::StatusCode::Success);
 }
 
-bool testWriteReadOneBlock(const std::string& bdf) {
+TEST(DriverTests, WriteReadOneBlock) {
     NvmeDriver driver{ bdf };
     CqHandle cq{ driver.makeCq(32) };
     SqHandle sq{ driver.makeSq(32, cq) };
@@ -46,9 +46,9 @@ bool testWriteReadOneBlock(const std::string& bdf) {
     uint32_t arr_size_bytes{ num_blocks * static_cast<uint32_t>(lba) };
     uint32_t arr_size_elements{ arr_size_bytes / static_cast<uint32_t>(sizeof(uint32_t)) };
     dma::ScopedBuffer wr_buf{ arr_size_bytes, dma_allocator };
-    logging::checkCondition(wr_buf.raw.getSize() > 0);
+    EXPECT_GT(wr_buf.raw.getSize(), 0);
     dma::ScopedBuffer rd_buf{ arr_size_bytes, dma_allocator };
-    logging::checkCondition(rd_buf.raw.getSize() > 0);
+    EXPECT_GT(rd_buf.raw.getSize(), 0);
 
     uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.raw.getVaddr()) };
     std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
@@ -63,9 +63,9 @@ bool testWriteReadOneBlock(const std::string& bdf) {
                                                     (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
                                                     0, 0, 0 },
                                                   std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(wr_cqe_req_expected.has_value());
+    EXPECT_TRUE(wr_cqe_req_expected.has_value());
     const Cqe& wr_cqe{ *wr_cqe_req_expected };
-    logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
+    EXPECT_EQ(wr_cqe.getStatus().sc, Cqe::StatusCode::Success);
     logging::printCqe(wr_cqe);
 
     // send read request
@@ -75,15 +75,15 @@ bool testWriteReadOneBlock(const std::string& bdf) {
                                                     static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
                                                     0, 0, 0 },
                                                   std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(rd_cqe_req_expected.has_value());
+    EXPECT_TRUE(rd_cqe_req_expected.has_value());
     const Cqe& rd_cqe{ *rd_cqe_req_expected };
-    logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
+    EXPECT_EQ(rd_cqe.getStatus().sc, Cqe::StatusCode::Success);
     logging::printCqe(rd_cqe);
 
-    return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+    EXPECT_EQ(memcmp(wr_arr, rd_arr, arr_size_bytes), 0);
 }
 
-bool testWriteReadMultiPage(const std::string& bdf) {
+TEST(DriverTests, WriteReadMultiPage) {
     NvmeDriver driver{ bdf };
     CqHandle cq{ driver.makeCq(32) };
     SqHandle sq{ driver.makeSq(32, cq) };
@@ -102,9 +102,9 @@ bool testWriteReadMultiPage(const std::string& bdf) {
     size_t num_host_pages{ (arr_size_bytes + host_page_size - 1) / host_page_size };
 
     dma::ScopedBuffer wr_buf{ arr_size_bytes, dma_allocator };
-    logging::checkCondition(wr_buf.raw.getSize() > 0);
+    EXPECT_GT(wr_buf.raw.getSize(), 0);
     dma::ScopedBuffer rd_buf{ arr_size_bytes, dma_allocator };
-    logging::checkCondition(rd_buf.raw.getSize() > 0);
+    EXPECT_GT(rd_buf.raw.getSize(), 0);
 
     uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.raw.getVaddr()) };
     std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
@@ -123,14 +123,14 @@ bool testWriteReadMultiPage(const std::string& bdf) {
     };
     //
     dma::ScopedBuffer wr_prp_list_buf{ device_page_size, dma_allocator };
-    logging::checkCondition(wr_prp_list_buf.raw.getSize() > 0);
+    EXPECT_GT(wr_prp_list_buf.raw.getSize(), 0);
     std::array<Iova, num_device_pages - 1>* wr_prp_list{ new (wr_prp_list_buf.raw.getVaddr()) std::array<Iova, num_device_pages - 1>{ } };
     Iova wr_prp1{ wr_buf.raw.getIova() };
     Iova wr_prp2{ (num_host_pages == 2) ? (wr_buf.raw.getIova() + host_page_size) : wr_prp_list_buf.raw.getIova() };
     fill_prp_list(*wr_prp_list, wr_prp1);
     //
     dma::ScopedBuffer rd_prp_list_buf{ device_page_size, dma_allocator };
-    logging::checkCondition(rd_prp_list_buf.raw.getSize() > 0);
+    EXPECT_GT(rd_prp_list_buf.raw.getSize(), 0);
     std::array<Iova, num_device_pages - 1>* rd_prp_list{ new (rd_prp_list_buf.raw.getVaddr()) std::array<Iova, num_device_pages - 1>{ } };
     Iova rd_prp1{ rd_buf.raw.getIova() };
     Iova rd_prp2{ (num_host_pages == 2) ? (rd_buf.raw.getIova() + host_page_size) : rd_prp_list_buf.raw.getIova() };
@@ -144,9 +144,9 @@ bool testWriteReadMultiPage(const std::string& bdf) {
                                                     (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
                                                     0, 0, 0 },
                                                   std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(wr_cqe_req_expected.has_value());
+    EXPECT_TRUE(wr_cqe_req_expected.has_value());
     const Cqe& wr_cqe{ *wr_cqe_req_expected };
-    logging::checkCondition(wr_cqe.getStatus().sc == Cqe::StatusCode::Success);
+    EXPECT_EQ(wr_cqe.getStatus().sc, Cqe::StatusCode::Success);
     logging::printCqe(wr_cqe);
 
     // send read request
@@ -156,15 +156,15 @@ bool testWriteReadMultiPage(const std::string& bdf) {
                                                     static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
                                                     0, 0, 0 },
                                                   std::chrono::steady_clock::now() + std::chrono::seconds{ 2 }) };
-    logging::checkCondition(rd_cqe_req_expected.has_value());
+    EXPECT_TRUE(rd_cqe_req_expected.has_value());
     const Cqe& rd_cqe{ *rd_cqe_req_expected };
-    logging::checkCondition(rd_cqe.getStatus().sc == Cqe::StatusCode::Success);
+    EXPECT_EQ(rd_cqe.getStatus().sc, Cqe::StatusCode::Success);
     logging::printCqe(rd_cqe);
 
-    return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+    EXPECT_EQ(memcmp(wr_arr, rd_arr, arr_size_bytes), 0);
 }
 
-bool testAsync(const std::string& bdf) {
+TEST(DriverTests, Async) {
     NvmeDriver driver{ bdf };
     CqHandle cq{ driver.makeCq(32) };
     SqHandle sq{ driver.makeSq(32, cq) };
@@ -176,9 +176,9 @@ bool testAsync(const std::string& bdf) {
     uint32_t arr_size_bytes{ num_blocks * static_cast<uint32_t>(lba) };
     uint32_t arr_size_elements{ arr_size_bytes / static_cast<uint32_t>(sizeof(uint32_t)) };
     dma::ScopedBuffer wr_buf{ arr_size_bytes, dma_allocator };
-    logging::checkCondition(wr_buf.raw.getSize() > 0);
+    EXPECT_GT(wr_buf.raw.getSize(), 0);
     dma::ScopedBuffer rd_buf{ arr_size_bytes, dma_allocator };
-    logging::checkCondition(rd_buf.raw.getSize() > 0);
+    EXPECT_GT(rd_buf.raw.getSize(), 0);
 
     uint32_t* wr_arr{ reinterpret_cast<uint32_t*>(wr_buf.raw.getVaddr()) };
     std::fill(std::execution::par_unseq, wr_arr, wr_arr + arr_size_elements, 0xDEADBEEF); // no reason to do this. i just want to. why not
@@ -191,8 +191,8 @@ bool testAsync(const std::string& bdf) {
     constexpr auto wr_callback_lambda{
         [&](const std::string_view* ctx, const Request& req) noexcept {
             const Cqe& cqe{ req.cqe };
-            logging::checkCondition(cqe.getStatus().sc == Cqe::StatusCode::Success);
-            logging::checkCondition(ctx->length() == wr_ctx.length());
+            EXPECT_EQ(cqe.getStatus().sc, Cqe::StatusCode::Success);
+            EXPECT_EQ(ctx->length(), wr_ctx.length());
             // logging::printCqe(cqe);
             std::println("{}", *ctx);
         }
@@ -204,15 +204,15 @@ bool testAsync(const std::string& bdf) {
                                                    (static_cast<uint32_t>(num_blocks - 1)) | 1u << 30, // nlb = num_blocks - 1, fua = 1, lr = 0
                                                    0, 0, 0 },
                                                  wr_callback) };
-    logging::checkCondition(wr_req != nullptr);
+    EXPECT_NE(wr_req, nullptr);
 
     // send read request
     static constexpr std::string_view rd_ctx{ "Read command callback context successfully interpreted" };
     constexpr auto rd_callback_lambda{
         [&](const std::string_view* ctx, const Request& req) noexcept {
             const Cqe& cqe{ req.cqe };
-            logging::checkCondition(cqe.getStatus().sc == Cqe::StatusCode::Success);
-            logging::checkCondition(ctx->length() == rd_ctx.length());
+            EXPECT_EQ(cqe.getStatus().sc, Cqe::StatusCode::Success);
+            EXPECT_EQ(ctx->length(), rd_ctx.length());
             // logging::printCqe(cqe);
             std::println("{}", *ctx);
         }
@@ -224,21 +224,20 @@ bool testAsync(const std::string& bdf) {
                                                    static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
                                                    0, 0, 0 },
                                                  rd_callback) };
-    logging::checkCondition(rd_req != nullptr);
+    EXPECT_NE(rd_req, nullptr);
 
     std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for commands to complete
 
     uint32_t reaped{ };
     while (reaped < 2) {
         reaped += sq->poll();
-        ;
     }
 
-    return (memcmp(wr_arr, rd_arr, arr_size_bytes) == 0);
+    EXPECT_EQ(memcmp(wr_arr, rd_arr, arr_size_bytes), 0);
 }
 
 // give the queues very small depths and write more than they can handle. when the queues are full, they should drop reject any new commands
-bool testSqFull(const std::string& bdf) {
+TEST(DriverTests, SqFull) {
     NvmeDriver driver{ bdf };
     constexpr uint32_t depth{ 4 };
     CqHandle cq{ driver.makeCq(depth) };
@@ -251,7 +250,7 @@ bool testSqFull(const std::string& bdf) {
     uint32_t arr_size_bytes{ num_blocks * static_cast<uint32_t>(lba) };
     uint32_t arr_size_elements{ arr_size_bytes / static_cast<uint32_t>(sizeof(uint32_t)) };
     dma::ScopedBuffer rd_buf{ arr_size_bytes, dma_allocator };
-    logging::checkCondition(rd_buf.raw.getSize() > 0);
+    EXPECT_GT(rd_buf.raw.getSize(), 0);
 
     uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.raw.getVaddr()) };
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
@@ -273,7 +272,7 @@ bool testSqFull(const std::string& bdf) {
         constexpr auto rd_callback_lambda{
             [](int* ctx, const Request& req) noexcept {
                 const Cqe& cqe{ req.cqe };
-                logging::checkCondition(cqe.getStatus().sc == Cqe::StatusCode::Success);
+                EXPECT_EQ(cqe.getStatus().sc, Cqe::StatusCode::Success);
                 // logging::printCqe(cqe);
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 std::println("Request {} successfully completed", *ctx);
@@ -282,11 +281,11 @@ bool testSqFull(const std::string& bdf) {
         };
         Callback rd_callback{ Callback::make<rd_callback_lambda, int>(&output[i]) }; // ctx is the attempt #
         Request::Handle rd_req{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
-                                                     1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                     0, // slba upper 32 bits
-                                                     static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
-                                                     0, 0, 0 },
-                                                   rd_callback) };
+                                                       1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                                       0, // slba upper 32 bits
+                                                       static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+                                                       0, 0, 0 },
+                                                     rd_callback) };
 
         if (rd_req) {
             success_count++;
@@ -301,11 +300,11 @@ bool testSqFull(const std::string& bdf) {
     sq->poll();
     std::println("{} commands successfully post ({} expected), {} failures from full SQ ({} expected)", success_count, depth - 1, failure_count, attempts - depth + 1);
 
-    return (success_count == depth - 1) && (failure_count == attempts - depth + 1) && (output == expected);
+    EXPECT_TRUE((success_count == depth - 1) && (failure_count == attempts - depth + 1) && (output == expected));
 }
 
 // similar to testSqFull, but the first 3 requests get orphaned (Request::Handle's go out of scope before requests are complete). we should usually see no successfully completed requests (depending on timing technically), because all subsequent requests would have been rejected due to a full sq, and later when the requests get completed, their callbacks don't execute since they are orphaned. the first 3 requests did execute though in terms of disk operation. if this was a write operation, the write would have succeeded with no callback (which is expected)
-bool testOrphan(const std::string& bdf) {
+TEST(DriverTests, Orphan) {
     NvmeDriver driver{ bdf };
     constexpr uint32_t depth{ 4 };
     CqHandle cq{ driver.makeCq(depth) };
@@ -318,7 +317,7 @@ bool testOrphan(const std::string& bdf) {
     uint32_t arr_size_bytes{ num_blocks * static_cast<uint32_t>(lba) };
     uint32_t arr_size_elements{ arr_size_bytes / static_cast<uint32_t>(sizeof(uint32_t)) };
     dma::ScopedBuffer rd_buf{ arr_size_bytes, dma_allocator };
-    logging::checkCondition(rd_buf.raw.getSize() > 0);
+    EXPECT_GT(rd_buf.raw.getSize(), 0);
 
     uint32_t* rd_arr{ reinterpret_cast<uint32_t*>(rd_buf.raw.getVaddr()) };
     std::fill(std::execution::par_unseq, rd_arr, rd_arr + arr_size_elements, 0x05050505); // initialize read array with garbage to detect when something goes wrong
@@ -337,7 +336,7 @@ bool testOrphan(const std::string& bdf) {
         constexpr auto rd_callback_lambda{
             [](int* ctx, const Request& req) noexcept {
                 const Cqe& cqe{ req.cqe };
-                logging::checkCondition(cqe.getStatus().sc == Cqe::StatusCode::Success);
+                EXPECT_EQ(cqe.getStatus().sc, Cqe::StatusCode::Success);
                 // logging::printCqe(cqe);
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 std::println("Request {} successfully completed", *ctx);
@@ -346,11 +345,11 @@ bool testOrphan(const std::string& bdf) {
         };
         Callback rd_callback{ Callback::make<rd_callback_lambda, int>(&output[i]) }; // ctx is the attempt #
         auto rd_req{ sq->submitIoCmdAsync({ IoSqe::Opcode::Read, Sqe::Psdt::Prp, false, false, 1, 0, rd_buf.raw.getIova(), 0,
-                                                     1000, // slba lower 32 bits: "starting lba". arbitrary block number
-                                                     0, // slba upper 32 bits
-                                                     static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
-                                                     0, 0, 0 },
-                                                   rd_callback) };
+                                            1000, // slba lower 32 bits: "starting lba". arbitrary block number
+                                            0, // slba upper 32 bits
+                                            static_cast<uint32_t>(num_blocks - 1), // nlb = num_blocks - 1, fua = 0, lr = 0
+                                            0, 0, 0 },
+                                          rd_callback) };
 
         if (rd_req) {
             // orphan the first depth - 1 requests. make them go out of scope at the end of loop iteration
@@ -364,6 +363,6 @@ bool testOrphan(const std::string& bdf) {
 
     sq->poll();
 
-    return output == expected;
+    EXPECT_EQ(output, expected);
 }
 }
